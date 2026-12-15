@@ -1,107 +1,185 @@
+"""CPU / memory / disk monitor.
+
+Every INTERVAL seconds: take one sample, write it atomically, warn on
+thresholds, and prune old rows once an hour.
+"""
+
+from __future__ import annotations
 
 import logging
 import os
 import signal
 import time
-from datetime import datetime, timezone
 
-import psutil
+import collectors
+import database
 
-from database import initialize_database, save_metrics
+log = logging.getLogger("monitor")
 
-INTERVAL = int(os.getenv("CPU_MONITOR_INTERVAL", "5"))
-SAMPLE_SECONDS = float(os.getenv("CPU_MONITOR_SAMPLE", "1"))
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s"
-)
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
 
-log = logging.getLogger("cpu-monitor")
+
+def _env_int(name: str, default: int) -> int:
+    return int(_env_float(name, float(default)))
+
+
+def _env_list(name: str, default: str) -> list[str]:
+    raw = os.environ.get(name, default)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+INTERVAL = _env_float("CPU_MONITOR_INTERVAL", 5.0)
+SAMPLE_SECONDS = _env_float("CPU_MONITOR_SAMPLE", 1.0)
+
+MEM_WARN_PERCENT = _env_float("MEM_WARN_PERCENT", 90.0)
+SWAP_WARN_PERCENT = _env_float("SWAP_WARN_PERCENT", 50.0)
+DISK_WARN_PERCENT = _env_float("DISK_WARN_PERCENT", 85.0)
+WARN_COOLDOWN_SECONDS = _env_float("WARN_COOLDOWN_MIN", 15.0) * 60.0
+
+RETENTION_DAYS = _env_int("RETENTION_DAYS", 30)
+PRUNE_INTERVAL_SECONDS = _env_float("PRUNE_INTERVAL_MIN", 60.0) * 60.0
+PRUNE_TABLES = _env_list("PRUNE_TABLES", "memory_metrics")
 
 _running = True
+# key -> monotonic time of the last warning, for cooldown + recovery logging
+_alerts: dict[str, float] = {}
 
 
-def handle_stop(signum, frame):
+def _handle_stop(signum, _frame):
     global _running
-    log.info("Received shutdown signal: %s", signum)
     _running = False
+    log.info("received signal %s, stopping after this tick", signum)
 
 
-def collect_cpu_metrics(sample_seconds=SAMPLE_SECONDS):
+def _evaluate(key: str, value: float, limit: float, label: str) -> None:
+    """Warn on the transition into trouble, then at most once per cooldown."""
+    if value < limit:
+        if _alerts.pop(key, None) is not None:
+            log.info("%s back under %.0f%% (now %.1f%%)", label, limit, value)
+        return
+    now = time.monotonic()
+    if now - _alerts.get(key, -WARN_COOLDOWN_SECONDS) >= WARN_COOLDOWN_SECONDS:
+        log.warning("%s at %.1f%% (limit %.0f%%)", label, value, limit)
+        _alerts[key] = now
 
-    per_core = psutil.cpu_percent(
-        interval=sample_seconds,
-        percpu=True
-    )
 
-    cpu_usage = (
-        round(sum(per_core) / len(per_core), 2)
-        if per_core else 0.0
-    )
+def check_thresholds(memory: dict | None, disk_rows: list[dict] | None) -> None:
+    if memory is not None:
+        _evaluate("memory", memory["percent"], MEM_WARN_PERCENT, "RAM")
+        if memory["swap_total_bytes"] > 0:
+            _evaluate("swap", memory["swap_percent"], SWAP_WARN_PERCENT, "swap")
+        else:
+            _alerts.pop("swap", None)
+    for row in disk_rows or []:
+        _evaluate(f"disk:{row['mountpoint']}", row["percent"],
+                  DISK_WARN_PERCENT, f"disk {row['mountpoint']}")
 
+
+def _log_summary(cpu, memory, disk_rows) -> None:
+    parts = []
+    if cpu is not None:
+        parts.append(f"cpu={cpu['cpu_usage']:.1f}%")
+    if memory is not None:
+        parts.append(f"mem={memory['percent']:.1f}%")
+        parts.append(f"swap={memory['swap_percent']:.1f}%")
+    if disk_rows:
+        worst = max(disk_rows, key=lambda row: row["percent"])
+        parts.append(
+            f"disk={worst['percent']:.1f}% ({worst['mountpoint']}, "
+            f"{len(disk_rows)} mounts)"
+        )
+    if parts:
+        log.info(" | ".join(parts))
+
+
+def _collect(cpu, memory, disk):
     try:
-        load_1m, load_5m, load_15m = os.getloadavg()
-    except (OSError, AttributeError):
-        load_1m = load_5m = load_15m = None
-
-    metrics = {
-        "timestamp": datetime.now(timezone.utc).isoformat(
-            timespec="milliseconds"
-        ),
-        "cpu_usage": cpu_usage,
-        "per_core": per_core,
-        "load_1m": load_1m,
-        "load_5m": load_5m,
-        "load_15m": load_15m,
-        "cpu_count": psutil.cpu_count(logical=True)
-    }
-
-    return metrics
+        cpu = collectors.collect_cpu_metrics(SAMPLE_SECONDS)
+    except Exception:
+        log.exception("cpu collection failed")
+        cpu = None
+    try:
+        memory = collectors.collect_memory_metrics()
+    except Exception:
+        log.exception("memory collection failed")
+        memory = None
+    try:
+        disk = collectors.collect_disk_metrics()
+    except Exception:
+        log.exception("disk collection failed")
+        disk = None
+    return cpu, memory, disk
 
 
-def main():
-
-    signal.signal(signal.SIGINT, handle_stop)
-    signal.signal(signal.SIGTERM, handle_stop)
-
-    initialize_database()
-
-    log.info(
-        "CPU monitor started: interval=%s seconds, sample=%s seconds",
-        INTERVAL,
-        SAMPLE_SECONDS
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-8s %(message)s",
     )
+    signal.signal(signal.SIGINT, _handle_stop)
+    signal.signal(signal.SIGTERM, _handle_stop)
+
+    if SAMPLE_SECONDS >= INTERVAL:
+        log.warning(
+            "sample window (%.1fs) >= interval (%.1fs); the loop will never "
+            "sleep", SAMPLE_SECONDS, INTERVAL,
+        )
+
+    database.initialize_database()
+    log.info(
+        "monitor started: interval=%.0fs sample=%.1fs retention=%dd tables=%s",
+        INTERVAL, SAMPLE_SECONDS, RETENTION_DAYS, ",".join(PRUNE_TABLES),
+    )
+
+    next_prune = 0.0  # prune on the first tick, catching up after downtime
 
     while _running:
-
         started = time.monotonic()
 
+        cpu = memory = disk = None
+        cpu, memory, disk = _collect(cpu, memory, disk)
+
+        # Stamped after the blocking CPU sample: CPU's window ends here and
+        # memory/disk are read at the same moment, so one timestamp fits all.
+        timestamp = collectors.utc_stamp()
+
         try:
-            metrics = collect_cpu_metrics()
-
-            save_metrics(metrics)
-
-            log.info(
-                "CPU: %s%% | Load average (1m): %s",
-                metrics["cpu_usage"],
-                metrics["load_1m"]
-            )
-
+            saved = database.save_tick(timestamp, cpu, memory, disk)
+            log.debug("saved tick %s: %s", timestamp, saved)
         except Exception:
-            log.exception("Failed to collect or save CPU metrics")
+            log.exception("failed to save tick %s", timestamp)
+
+        if time.monotonic() >= next_prune:
+            try:
+                cutoff = collectors.utc_stamp(days_ago=RETENTION_DAYS)
+                deleted = database.prune(cutoff, PRUNE_TABLES)
+                if any(deleted.values()):
+                    log.info("pruned rows older than %s: %s", cutoff, deleted)
+            except Exception:
+                log.exception("retention prune failed")
+            # Set even on failure, so a broken prune logs once per interval
+            # instead of every 5 seconds.
+            next_prune = time.monotonic() + PRUNE_INTERVAL_SECONDS
+
+        check_thresholds(memory, disk)
+        _log_summary(cpu, memory, disk)
 
         deadline = started + INTERVAL
-
         while _running:
             remaining = deadline - time.monotonic()
-
             if remaining <= 0:
                 break
-
             time.sleep(min(0.5, remaining))
 
-    log.info("CPU monitor stopped")
+    log.info("monitor stopped")
 
 
 if __name__ == "__main__":
