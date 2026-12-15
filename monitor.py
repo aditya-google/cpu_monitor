@@ -1,61 +1,108 @@
 
-import psutil
+import logging
+import os
+import signal
 import time
 from datetime import datetime, timezone
+
+import psutil
+
 from database import initialize_database, save_metrics
 
-INTERVAL = 5
+INTERVAL = int(os.getenv("CPU_MONITOR_INTERVAL", "5"))
+SAMPLE_SECONDS = float(os.getenv("CPU_MONITOR_SAMPLE", "1"))
 
-def collect_cpu_metrics():
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s"
+)
 
-    cpu_usage = psutil.cpu_percent(interval=1)
+log = logging.getLogger("cpu-monitor")
+
+_running = True
+
+
+def handle_stop(signum, frame):
+    global _running
+    log.info("Received shutdown signal: %s", signum)
+    _running = False
+
+
+def collect_cpu_metrics(sample_seconds=SAMPLE_SECONDS):
 
     per_core = psutil.cpu_percent(
-        interval=None,
+        interval=sample_seconds,
         percpu=True
     )
 
-    load_average = psutil.getloadavg()
-
-    timestamp = datetime.now(timezone.utc).isoformat(
-        timespec="seconds"
+    cpu_usage = (
+        round(sum(per_core) / len(per_core), 2)
+        if per_core else 0.0
     )
 
+    try:
+        load_1m, load_5m, load_15m = os.getloadavg()
+    except (OSError, AttributeError):
+        load_1m = load_5m = load_15m = None
+
     metrics = {
-        "timestamp": timestamp,
+        "timestamp": datetime.now(timezone.utc).isoformat(
+            timespec="milliseconds"
+        ),
         "cpu_usage": cpu_usage,
         "per_core": per_core,
-        "load_1m": load_average[0],
-        "load_5m": load_average[1],
-        "load_15m": load_average[2],
-        "cpu_count": psutil.cpu_count()
+        "load_1m": load_1m,
+        "load_5m": load_5m,
+        "load_15m": load_15m,
+        "cpu_count": psutil.cpu_count(logical=True)
     }
 
     return metrics
 
 
-if __name__ == "__main__":
+def main():
+
+    signal.signal(signal.SIGINT, handle_stop)
+    signal.signal(signal.SIGTERM, handle_stop)
 
     initialize_database()
 
-    print("CPU Monitor started...")
+    log.info(
+        "CPU monitor started: interval=%s seconds, sample=%s seconds",
+        INTERVAL,
+        SAMPLE_SECONDS
+    )
 
-    while True:
+    while _running:
 
-        start_time = time.monotonic()
+        started = time.monotonic()
 
-        data = collect_cpu_metrics()
+        try:
+            metrics = collect_cpu_metrics()
 
-        save_metrics(data)
+            save_metrics(metrics)
 
-        print("\nCPU Metrics")
-        print("-------------------------")
+            log.info(
+                "CPU: %s%% | Load average (1m): %s",
+                metrics["cpu_usage"],
+                metrics["load_1m"]
+            )
 
-        for key, value in data.items():
-            print(f"{key}: {value}")
+        except Exception:
+            log.exception("Failed to collect or save CPU metrics")
 
-        elapsed = time.monotonic() - start_time
+        deadline = started + INTERVAL
 
-        sleep_time = max(0, INTERVAL - elapsed)
+        while _running:
+            remaining = deadline - time.monotonic()
 
-        time.sleep(sleep_time)
+            if remaining <= 0:
+                break
+
+            time.sleep(min(0.5, remaining))
+
+    log.info("CPU monitor stopped")
+
+
+if __name__ == "__main__":
+    main()
