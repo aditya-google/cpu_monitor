@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Local retention test (SOP step 2). Run after scripts/reset_db.sh.
+"""Local retention test (SOP step 1).
 
-Seeds rows with known ages into the local database, calls database.prune()
-for real, and checks what survived:
+Runs against a throwaway database in a temporary directory, so the real
+data/cpu_monitor.db is never touched and the test can be re-run at any time
+without cleanup.
+
+Seeds rows with known ages, calls database.prune() for real, and checks what
+survived:
 
   1. memory-only prune (current default): rows older than the cutoff are
      deleted, the row exactly at the cutoff is kept, and cpu/disk rows are
@@ -11,13 +15,11 @@ for real, and checks what survived:
      (proves PRAGMA foreign_keys=ON and the child index work, which matters
      if cpu_metrics is ever added to PRUNE_TABLES);
   3. guard rail: an unknown table name is refused.
-
-Test rows remain in the database afterwards - run scripts/reset_db.sh before
-the next test.
 """
 
 import sqlite3
 import sys
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -68,6 +70,16 @@ def _insert_disk(connection, ts: str, mountpoint: str = "/test") -> None:
 
 
 def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="cpu_monitor_retention_") as tmp:
+        scratch = Path(tmp)
+        database.DATA_DIR = scratch
+        database.DB_PATH = scratch / "retention_test.db"
+        print(f"scratch database: {database.DB_PATH}")
+        print()
+        return _run_checks()
+
+
+def _run_checks() -> int:
     database.initialize_database()
 
     cutoff = collectors.utc_stamp(days_ago=RETENTION_DAYS)
@@ -144,7 +156,7 @@ def main() -> int:
     if failures:
         print(f"{len(failures)} check(s) FAILED: {', '.join(failures)}")
         return 1
-    print("All retention checks passed. Test rows remain in the DB - run scripts/reset_db.sh before the next test.")
+    print("All retention checks passed (scratch database discarded; real DB untouched).")
     return 0
 
 
