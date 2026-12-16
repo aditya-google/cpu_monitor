@@ -14,6 +14,11 @@ import time
 import collectors
 import database
 
+_running = True
+# key -> monotonic time of the last warning, for cooldown + recovery logging
+_alerts: dict[str, float] = {}
+
+_identity: tuple[str, int] | None = None   # (hostname, boot_time) last written
 log = logging.getLogger("monitor")
 
 
@@ -47,10 +52,6 @@ WARN_COOLDOWN_SECONDS = _env_float("WARN_COOLDOWN_MIN", 15.0) * 60.0
 RETENTION_DAYS = _env_int("RETENTION_DAYS", 30)
 PRUNE_INTERVAL_SECONDS = _env_float("PRUNE_INTERVAL_MIN", 60.0) * 60.0
 PRUNE_TABLES = _env_list("PRUNE_TABLES", "memory_metrics")
-
-_running = True
-# key -> monotonic time of the last warning, for cooldown + recovery logging
-_alerts: dict[str, float] = {}
 
 
 def _handle_stop(signum, _frame):
@@ -151,6 +152,8 @@ def main() -> None:
         # memory/disk are read at the same moment, so one timestamp fits all.
         timestamp = collectors.utc_stamp()
 
+        sync_host_info(timestamp)
+
         try:
             saved = database.save_tick(timestamp, cpu, memory, disk)
             log.debug("saved tick %s: %s", timestamp, saved)
@@ -181,6 +184,40 @@ def main() -> None:
 
     log.info("monitor stopped")
 
+#helper functions
+def _format_uptime(seconds: int) -> str:
+    days, rest = divmod(seconds, 86400)
+    hours, rest = divmod(rest, 3600)
+    return f"{days}d {hours:02d}h {rest // 60:02d}m"
+
+
+def sync_host_info(timestamp: str) -> None:
+    """Record boot time only when it changes; uptime is computed on read."""
+    global _identity
+    try:
+        info = collectors.collect_host_info()
+    except Exception:
+        log.exception("host info collection failed")
+        return
+
+    identity = (info["hostname"], info["boot_time"])
+    if identity == _identity:
+        return                      # unchanged: no DB write at all
+
+    try:
+        changed, previous = database.save_host_info(info, timestamp)
+    except Exception:
+        log.exception("failed to store host info")
+        return
+
+    _identity = identity
+    uptime = _format_uptime(info["uptime_seconds"])
+    if previous is None:
+        log.info("host %s, up %s (first run)", info["hostname"], uptime)
+    elif changed:
+        log.warning("reboot detected on %s: up %s", info["hostname"], uptime)
+    else:
+        log.info("host %s, up %s", info["hostname"], uptime)
 
 if __name__ == "__main__":
     main()

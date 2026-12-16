@@ -6,7 +6,8 @@ work lexicographically.
 """
 
 from __future__ import annotations
-
+import re
+from collectors import utc_stamp
 import logging
 import sqlite3
 from contextlib import contextmanager
@@ -21,6 +22,9 @@ DB_PATH = DATA_DIR / "cpu_monitor.db"
 # Table names are interpolated into SQL, so anything user-supplied must be
 # validated against this set first.
 PRUNABLE_TABLES = frozenset({"cpu_metrics", "memory_metrics", "disk_metrics"})
+
+# 2026-12-15T10:00:00.123+00:00 - exactly 29 chars, milliseconds, explicit UTC.
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cpu_metrics (
@@ -74,6 +78,24 @@ CREATE TABLE IF NOT EXISTS disk_metrics (
 -- instead of a full child-table scan per deleted parent row.
 CREATE INDEX IF NOT EXISTS ix_cpu_ts      ON cpu_metrics(timestamp);
 CREATE INDEX IF NOT EXISTS ix_core_sample ON cpu_core_metrics(sample_id);
+
+-- Single-row host metadata. Written only when boot_time changes, because
+-- uptime is derived (now - boot_time) rather than sampled.
+CREATE TABLE IF NOT EXISTS host_info (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    hostname   TEXT    NOT NULL,
+    boot_time  INTEGER NOT NULL,   -- epoch seconds: stable across timezones/DST
+    updated_at TEXT    NOT NULL
+);
+
+CREATE VIEW IF NOT EXISTS host_uptime AS
+SELECT
+    hostname,
+    boot_time,
+    datetime(boot_time, 'unixepoch')                    AS booted_utc,
+    CAST(strftime('%s', 'now') AS INTEGER) - boot_time  AS uptime_seconds,
+    updated_at
+FROM host_info;
 """
 
 
@@ -107,18 +129,21 @@ def initialize_database() -> None:
 
 
 def _check_timestamp_format() -> None:
-    """Pruning compares timestamps as strings, which silently misbehaves if a
-    row was written with different precision (e.g. microseconds)."""
+    """Derive the expected pattern from utc_stamp() itself, so the check can
+    never disagree with the printer. Pruning compares timestamps as strings,
+    which silently misbehaves if a row has a different shape."""
+    pattern = re.sub(r"\d", "[0-9]", utc_stamp())
     with _db() as connection:
-        bad = connection.execute(
-            "SELECT COUNT(*) FROM cpu_metrics WHERE length(timestamp) <> 32"
-        ).fetchone()[0]
-    if bad:
-        log.warning(
-            "%d cpu_metrics rows have a non-uniform timestamp; "
-            "retention may delete the wrong rows", bad,
-        )
-
+        for table in ("cpu_metrics", "memory_metrics", "disk_metrics"):
+            bad = connection.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE timestamp NOT GLOB ?",
+                (pattern,),
+            ).fetchone()[0]
+            if bad:
+                log.warning(
+                    "%d %s rows do not match the current timestamp format; "
+                    "retention may delete the wrong rows", bad, table,
+                )
 
 def save_tick(
     timestamp: str,
@@ -215,6 +240,42 @@ def save_tick(
 
     return saved
 
+def save_host_info(info: dict, timestamp: str) -> tuple[bool, int | None]:
+    """Upsert the single host row.
+
+    Returns (boot_time_changed, previous_boot_time) so the caller can tell a
+    first run from a reboot.
+    """
+    with _db() as connection:
+        row = connection.execute(
+            "SELECT boot_time FROM host_info WHERE id = 1"
+        ).fetchone()
+        previous = row["boot_time"] if row is not None else None
+
+        connection.execute(
+            """
+            INSERT INTO host_info (id, hostname, boot_time, updated_at)
+            VALUES (1, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                hostname   = excluded.hostname,
+                boot_time  = excluded.boot_time,
+                updated_at = excluded.updated_at
+            """,
+            (info["hostname"], info["boot_time"], timestamp),
+        )
+
+    return previous != info["boot_time"], previous
+
+
+def fetch_uptime() -> sqlite3.Row | None:
+    """What a future display module reads. Nothing else needs to exist."""
+    with _db() as connection:
+        return connection.execute(
+            """
+            SELECT hostname, boot_time, booted_utc, uptime_seconds, updated_at
+            FROM host_uptime
+            """
+        ).fetchone()
 
 def prune(cutoff: str, tables: list[str]) -> dict[str, int]:
     """Delete rows strictly older than `cutoff`.
