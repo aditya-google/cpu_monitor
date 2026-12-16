@@ -1,2 +1,6 @@
 # Runtime data: the local SQLite database and its -wal / -shm files
 data/
+
+# Python bytecode caches (regenerated automatically on import)
+__pycache__/
+*.pyc
