@@ -1,0 +1,2 @@
+# Runtime data: the local SQLite database and its -wal / -shm files
+data/
