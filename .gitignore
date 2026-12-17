@@ -4,3 +4,7 @@ data/
 # Python bytecode caches (regenerated automatically on import)
 __pycache__/
 *.pyc
+
+# project-agent: separate application inside this project, ignored here so
+# the agent's code, logs and database never end up in the monitor's commits
+project-agent/

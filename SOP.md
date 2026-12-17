@@ -2,6 +2,9 @@
 
 Phase 1 is local testing only. Running the monitor as a systemd service is Phase 2.
 
+**Supported environment:** Linux only (WSL2 counts as Linux). `monitor.py` and
+`project-agent` refuse to start on other platforms (Windows/macOS).
+
 ## Normal flow
 
 1. **Run a test at any time.** Tests use their own throwaway database and
@@ -12,8 +15,20 @@ Phase 1 is local testing only. Running the monitor as a systemd service is Phase
    ```
 
    It seeds rows with known ages into a temporary database, runs
-   `database.prune()` for real, prints PASS/FAIL per check, and deletes the
-   scratch file afterwards. Exit code is non-zero if anything failed.
+   `database.prune()` for real with the monitor's default `PRUNE_TABLES`
+   (`cpu_metrics,memory_metrics,disk_metrics`), prints PASS/FAIL per check,
+   and deletes the scratch file afterwards. Exit code is non-zero if anything
+   failed.
+
+   The reset-script safety check has its own test:
+
+   ```bash
+   python3 scripts/test_reset_db.py
+   ```
+
+   It copies the project to a temp directory, starts `monitor.py` there with a
+   full path and with a relative path, and checks that `reset_db.sh` refuses
+   to delete the database until the monitor is stopped.
 
 2. **Start the monitor** whenever you want (or leave it stopped while testing):
 
@@ -22,8 +37,10 @@ Phase 1 is local testing only. Running the monitor as a systemd service is Phase
    ```
 
 The local database is kept between runs: starting the monitor just keeps
-appending to it. Retention (`PRUNE_TABLES`, `RETENTION_DAYS`) handles the
-30-day memory window as usual.
+appending to it. Retention (`PRUNE_TABLES`, default
+`cpu_metrics,memory_metrics,disk_metrics`; `RETENTION_DAYS`, default 30)
+prunes every metric table on a sliding cutoff; `cpu_core_metrics` rows follow
+their parent `cpu_metrics` row through `ON DELETE CASCADE`.
 
 ## When to reset the local database
 
@@ -40,7 +57,10 @@ not before every test:
 ./scripts/reset_db.sh
 ```
 
-It refuses to run while `monitor.py` is active, then removes
+It refuses to run while this project's `monitor.py` is active — whether it was
+started as `python3 monitor.py`, `python3 /full/path/monitor.py`, or through
+`project-agent` (it resolves each python process's script argument to a real
+path and compares it with this repository's `monitor.py`). It then removes
 `data/cpu_monitor.db` and its `-wal` / `-shm` files. This is the only way to
 actually reclaim the file's disk space: SQLite returns deleted pages to its
 freelist for reuse but never shrinks the file, so wiping beats

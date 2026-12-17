@@ -1,4 +1,4 @@
-"""CPU / memory / disk monitor.
+"""CPU / memory / disk
 
 Every INTERVAL seconds: take one sample, write it atomically, warn on
 thresholds, and prune old rows once an hour.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import signal
+import sys
 import time
 
 import collectors
@@ -51,7 +52,9 @@ WARN_COOLDOWN_SECONDS = _env_float("WARN_COOLDOWN_MIN", 15.0) * 60.0
 
 RETENTION_DAYS = _env_int("RETENTION_DAYS", 30)
 PRUNE_INTERVAL_SECONDS = _env_float("PRUNE_INTERVAL_MIN", 60.0) * 60.0
-PRUNE_TABLES = _env_list("PRUNE_TABLES", "memory_metrics")
+PRUNE_TABLES = _env_list(
+    "PRUNE_TABLES", "cpu_metrics,memory_metrics,disk_metrics"
+)
 
 
 def _handle_stop(signum, _frame):
@@ -125,6 +128,13 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)-8s %(message)s",
     )
+    if not sys.platform.startswith("linux"):
+        log.error(
+            "monitor.py supports Linux only (WSL2 counts as Linux); "
+            "detected platform %r",
+            sys.platform,
+        )
+        raise SystemExit(2)
     signal.signal(signal.SIGINT, _handle_stop)
     signal.signal(signal.SIGTERM, _handle_stop)
 
