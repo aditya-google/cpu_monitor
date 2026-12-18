@@ -202,7 +202,9 @@ h1 { font-size: 1.45rem; margin: 0; }
 
 /* When open, the mount table overlays below the card instead of growing it,
    so other cards keep exactly the same width and height. */
-.mount-details[open] .mounts {
+/* Anchor the overlay to the details block (which stays position: relative);
+   the panel below it is absolute so opening does not resize the card. */
+.mount-details[open] .mounts-panel {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
@@ -215,6 +217,10 @@ h1 { font-size: 1.45rem; margin: 0; }
   border-radius: 8px;
   padding: 16px;
   box-shadow: 0 8px 20px rgba(16, 42, 67, 0.15);
+}
+
+.mounts-panel .mounts {
+  margin-top: 0;
 }
 
 .mount-details summary {
