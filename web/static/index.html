@@ -8,61 +8,103 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1>CPU Monitor</h1>
-      <p class="subtitle" id="hostname">—</p>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">CPU Monitor</div>
+      <nav class="nav" aria-label="Sections">
+        <button class="nav-item active" type="button" data-tab="monitor" aria-current="page">Monitor</button>
+        <button class="nav-item" type="button" data-tab="settings">Settings</button>
+      </nav>
+    </aside>
+
+    <div class="content">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">Monitor</h1>
+          <p class="subtitle" id="hostname">—</p>
+        </div>
+        <div class="status-area">
+          <span id="status" class="status loading">Loading…</span>
+          <span id="sample-time" class="muted">Sample: —</span>
+          <span id="last-updated" class="muted">Last fetch: —</span>
+        </div>
+      </header>
+
+      <p id="message" class="message hidden" role="status"></p>
+
+      <main id="view-monitor" class="view">
+        <div class="grid">
+          <section class="card" aria-labelledby="cpu-title">
+            <h2 id="cpu-title">CPU</h2>
+            <p class="value" id="cpu-value">—</p>
+            <p class="detail" id="cpu-detail">—</p>
+          </section>
+
+          <section class="card" aria-labelledby="mem-title">
+            <h2 id="mem-title">Memory</h2>
+            <p class="value" id="mem-value">—</p>
+            <p class="detail" id="mem-detail">—</p>
+          </section>
+
+          <section class="card" aria-labelledby="swap-title">
+            <h2 id="swap-title">Swap</h2>
+            <p class="value" id="swap-value">—</p>
+            <p class="detail" id="swap-detail">—</p>
+          </section>
+
+          <section class="card" aria-labelledby="disk-title">
+            <h2 id="disk-title">Disk</h2>
+            <p class="value">
+              <span id="disk-value">—</span>
+              <span class="mount-tag" id="disk-worst"></span>
+            </p>
+            <p class="detail" id="disk-detail">—</p>
+            <table class="mounts" id="disk-mounts" aria-label="Disk usage per mount point">
+              <thead>
+                <tr><th>Mount</th><th>Used / Total</th><th>%</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </section>
+
+          <section class="card" aria-labelledby="uptime-title">
+            <h2 id="uptime-title">Uptime</h2>
+            <p class="value" id="uptime-value">—</p>
+            <p class="detail" id="uptime-detail">—</p>
+          </section>
+        </div>
+      </main>
+
+      <section id="view-settings" class="view hidden" aria-label="Settings">
+        <div class="grid">
+          <section class="card">
+            <h2>Dashboard</h2>
+            <dl class="kv">
+              <dt>Data source</dt><dd>SQLite (read-only)</dd>
+              <dt>Auto refresh</dt><dd id="refresh-interval">—</dd>
+              <dt>Stale after</dt><dd id="stale-after">—</dd>
+              <dt>API documentation</dt><dd><a href="/docs" target="_blank" rel="noopener">/docs</a></dd>
+            </dl>
+          </section>
+
+          <section class="card">
+            <h2>Monitor configuration</h2>
+            <p class="detail">This dashboard is read-only. Collection settings come from environment variables in the monitor process (defaults shown):</p>
+            <dl class="kv">
+              <dt>CPU_MONITOR_INTERVAL</dt><dd>seconds between samples (default 5)</dd>
+              <dt>CPU_MONITOR_SAMPLE</dt><dd>CPU sampling window (default 1 s)</dd>
+              <dt>MEM_WARN_PERCENT</dt><dd>RAM warning threshold (default 90)</dd>
+              <dt>SWAP_WARN_PERCENT</dt><dd>swap warning threshold (default 50)</dd>
+              <dt>DISK_WARN_PERCENT</dt><dd>disk warning threshold (default 85)</dd>
+              <dt>RETENTION_DAYS</dt><dd>history kept per metric table (default 30)</dd>
+              <dt>PRUNE_TABLES</dt><dd>tables pruned by retention (default cpu, memory, disk)</dd>
+            </dl>
+          </section>
+        </div>
+      </section>
+
+      <footer class="footer muted">Read-only API · refreshes every 5 seconds</footer>
     </div>
-    <div class="status-area">
-      <span id="status" class="status loading">Loading…</span>
-      <span id="sample-time" class="muted">Sample: —</span>
-      <span id="last-updated" class="muted">Last fetch: —</span>
-    </div>
-  </header>
-
-  <p id="message" class="message hidden" role="status"></p>
-
-  <main class="grid">
-    <section class="card" aria-labelledby="cpu-title">
-      <h2 id="cpu-title">CPU</h2>
-      <p class="value" id="cpu-value">—</p>
-      <p class="detail" id="cpu-detail">—</p>
-    </section>
-
-    <section class="card" aria-labelledby="mem-title">
-      <h2 id="mem-title">Memory</h2>
-      <p class="value" id="mem-value">—</p>
-      <p class="detail" id="mem-detail">—</p>
-    </section>
-
-    <section class="card" aria-labelledby="swap-title">
-      <h2 id="swap-title">Swap</h2>
-      <p class="value" id="swap-value">—</p>
-      <p class="detail" id="swap-detail">—</p>
-    </section>
-
-    <section class="card" aria-labelledby="disk-title">
-      <h2 id="disk-title">Disk</h2>
-      <p class="value">
-        <span id="disk-value">—</span>
-        <span class="mount-tag" id="disk-worst"></span>
-      </p>
-      <p class="detail" id="disk-detail">—</p>
-      <table class="mounts" id="disk-mounts" aria-label="Disk usage per mount point">
-        <thead>
-          <tr><th>Mount</th><th>Used / Total</th><th>%</th></tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </section>
-
-    <section class="card" aria-labelledby="uptime-title">
-      <h2 id="uptime-title">Uptime</h2>
-      <p class="value" id="uptime-value">—</p>
-      <p class="detail" id="uptime-detail">—</p>
-    </section>
-  </main>
-
-  <footer class="footer muted">Read-only API · refreshes every 5 seconds</footer>
+  </div>
 </body>
 </html>

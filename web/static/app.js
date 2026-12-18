@@ -2,7 +2,16 @@
 
 const POLL_MS = 5000;
 
+const TABS = {
+  monitor: { title: "Monitor" },
+  settings: { title: "Settings" },
+};
+
 const $ = (id) => document.getElementById(id);
+
+let busy = false;
+
+// -- Formatting helpers ----------------------------------------------------
 
 function fmtBytes(bytes) {
   if (bytes === null || bytes === undefined || Number.isNaN(Number(bytes))) return "—";
@@ -46,6 +55,8 @@ function fmtDateTime(text) {
   return date ? date.toLocaleString() : "—";
 }
 
+// -- DOM helpers -----------------------------------------------------------
+
 async function getJSON(url) {
   const response = await fetch(url, { cache: "no-store" });
   let body = null;
@@ -56,9 +67,8 @@ async function getJSON(url) {
   }
   if (!response.ok) {
     const detail =
-      body && (body.error || body.detail)
-        ? body.error || body.detail
-        : `HTTP ${response.status}`;
+      (body && (body.error || body.detail || (body.health && body.health.error))) ||
+      `HTTP ${response.status}`;
     const error = new Error(detail);
     error.status = response.status;
     throw error;
@@ -72,6 +82,10 @@ function setStatus(kind, label) {
   el.textContent = label;
 }
 
+function setText(id, value) {
+  $(id).textContent = value;
+}
+
 function showMessage(text) {
   const el = $("message");
   if (!text) {
@@ -83,11 +97,52 @@ function showMessage(text) {
   el.classList.remove("hidden");
 }
 
-function setText(id, value) {
-  $(id).textContent = value;
+// -- Tabs ------------------------------------------------------------------
+
+function activateTab(name) {
+  if (!(name in TABS)) name = "monitor";
+
+  for (const button of document.querySelectorAll(".nav-item[data-tab]")) {
+    const active = button.dataset.tab === name;
+    button.classList.toggle("active", active);
+    if (active) {
+      button.setAttribute("aria-current", "page");
+    } else {
+      button.removeAttribute("aria-current");
+    }
+  }
+  for (const key of Object.keys(TABS)) {
+    const view = $(`view-${key}`);
+    if (view) view.classList.toggle("hidden", key !== name);
+  }
+  setText("page-title", TABS[name].title);
+}
+
+// -- Rendering -------------------------------------------------------------
+
+function renderSettings(health) {
+  setText("refresh-interval", `Every ${POLL_MS / 1000} seconds (paused while this tab is hidden)`);
+  if (health && health.stale_after_seconds !== null && health.stale_after_seconds !== undefined) {
+    setText("stale-after", `After ${health.stale_after_seconds} seconds without a new sample`);
+  }
 }
 
 function renderLatest(latest) {
+  if (!latest) {
+    setText("sample-time", "Sample: —");
+    setText("cpu-value", "—");
+    setText("cpu-detail", "—");
+    setText("mem-value", "—");
+    setText("mem-detail", "—");
+    setText("swap-value", "—");
+    setText("swap-detail", "—");
+    setText("disk-value", "—");
+    setText("disk-worst", "");
+    setText("disk-detail", "—");
+    $("disk-mounts").querySelector("tbody").replaceChildren();
+    return;
+  }
+
   setText("sample-time", `Sample: ${fmtDateTime(latest.timestamp)}`);
 
   const cpu = latest.cpu;
@@ -153,57 +208,80 @@ function renderLatest(latest) {
 }
 
 function renderHost(host) {
+  if (!host) {
+    setText("hostname", "—");
+    setText("uptime-value", "—");
+    setText("uptime-detail", "—");
+    return;
+  }
   setText("hostname", host.hostname || "—");
   setText("uptime-value", fmtUptime(host.uptime_seconds));
   setText("uptime-detail", `Booted ${fmtDateTime(host.booted_utc)}`);
 }
 
+// -- Data refresh ----------------------------------------------------------
+
 async function refresh() {
-  let health;
+  if (busy) return; // never overlap two refreshes
+  busy = true;
   try {
-    health = await getJSON("/api/health");
+    const summary = await getJSON("/api/summary");
+    const health = summary.health || {};
+    renderSettings(health);
+    renderLatest(summary.latest);
+    renderHost(summary.host);
+
+    if (!health.ok) {
+      setStatus("error", "Database error");
+      showMessage(health.error || "Database unavailable");
+    } else if (!summary.latest) {
+      setStatus("stale", "Waiting for data");
+      showMessage("No samples recorded yet.");
+    } else if (health.stale) {
+      const age =
+        health.age_seconds === null || health.age_seconds === undefined
+          ? "no samples yet"
+          : `last sample ${Math.round(health.age_seconds)} s ago`;
+      setStatus("stale", "Stale");
+      showMessage(`Monitor is not writing new data (${age}).`);
+    } else if (!summary.host) {
+      setStatus("stale", "Waiting for data");
+      showMessage("No host information recorded yet.");
+    } else {
+      setStatus("live", "Live");
+      showMessage("");
+    }
   } catch (error) {
-    setStatus("error", "Database error");
-    showMessage(`Database unavailable: ${error.message}`);
+    setStatus("error", error.status === 503 ? "Database error" : "Unavailable");
+    showMessage(error.message);
+  } finally {
     setText("last-updated", `Last fetch: ${new Date().toLocaleTimeString()}`);
-    return;
+    busy = false;
   }
-
-  const [latestResult, hostResult] = await Promise.allSettled([
-    getJSON("/api/latest"),
-    getJSON("/api/host"),
-  ]);
-  const errors = [];
-  if (latestResult.status === "fulfilled") {
-    renderLatest(latestResult.value);
-  } else {
-    errors.push(`metrics: ${latestResult.reason.message}`);
-  }
-  if (hostResult.status === "fulfilled") {
-    renderHost(hostResult.value);
-  } else {
-    errors.push(`host: ${hostResult.reason.message}`);
-  }
-
-  if (errors.length) {
-    setStatus("error", "Unavailable");
-    showMessage(errors.join(" · "));
-  } else if (health.stale) {
-    setStatus("stale", "Stale");
-    const age =
-      health.age_seconds === null
-        ? "no samples yet"
-        : `last sample ${Math.round(health.age_seconds)} s ago`;
-    showMessage(`Monitor is not writing new data (${age}).`);
-  } else {
-    setStatus("live", "Live");
-    showMessage("");
-  }
-  setText("last-updated", `Last fetch: ${new Date().toLocaleTimeString()}`);
 }
 
-refresh();
-setInterval(refresh, POLL_MS);
+// Poll after each refresh completes (no setInterval pile-up) and pause while
+// the tab is hidden; becoming visible again triggers an immediate refresh.
+async function pollLoop() {
+  if (!document.hidden) await refresh();
+  setTimeout(pollLoop, POLL_MS);
+}
+
+for (const button of document.querySelectorAll(".nav-item[data-tab]")) {
+  button.addEventListener("click", () => {
+    const tab = button.dataset.tab;
+    if (location.hash.slice(1) === tab) {
+      activateTab(tab);
+    } else {
+      location.hash = tab; // hashchange handler activates the tab
+    }
+  });
+}
+window.addEventListener("hashchange", () => activateTab(location.hash.slice(1)));
+activateTab(location.hash.slice(1) || "monitor");
+
+renderSettings(null);
+pollLoop();
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
 });

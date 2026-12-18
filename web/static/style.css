@@ -8,6 +8,8 @@
   --live: #0b7a3b;
   --stale: #b45309;
   --error: #b42318;
+  --sidebar-bg: #102a43;
+  --sidebar-text: #cbd5e1;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 }
 
@@ -15,9 +17,79 @@
 
 body {
   margin: 0;
-  padding: 24px;
   background: var(--bg);
   color: var(--text);
+}
+
+.layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+/* -- Sidebar -------------------------------------------------------------- */
+
+.sidebar {
+  width: 210px;
+  flex-shrink: 0;
+  background: var(--sidebar-bg);
+  color: #fff;
+  padding: 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.brand {
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: 0.02em;
+  padding: 0 8px;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--sidebar-text);
+  text-align: left;
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 9px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.nav-item.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-weight: 600;
+}
+
+.nav-item:focus-visible {
+  outline: 2px solid #9fc3ff;
+  outline-offset: 1px;
+}
+
+/* -- Content ------------------------------------------------------------- */
+
+.content {
+  flex: 1;
+  min-width: 0;
+  padding: 24px;
 }
 
 .topbar {
@@ -72,6 +144,8 @@ h1 { font-size: 1.45rem; margin: 0; }
 }
 
 .message.hidden { display: none; }
+
+.view.hidden { display: none; }
 
 .grid {
   max-width: 1100px;
@@ -147,9 +221,50 @@ h1 { font-size: 1.45rem; margin: 0; }
   white-space: nowrap;
 }
 
+.kv {
+  margin: 6px 0 0;
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 1.4fr;
+  gap: 6px 12px;
+  font-size: 0.85rem;
+}
+
+.kv dt {
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.kv dd {
+  margin: 0;
+}
+
+.kv a {
+  color: #1f5fbf;
+}
+
 .footer {
   max-width: 1100px;
   margin: 18px auto 0;
   font-size: 0.8rem;
   text-align: center;
+}
+
+/* -- Small screens -------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .layout { flex-direction: column; }
+
+  .sidebar {
+    width: 100%;
+    height: auto;
+    position: static;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+  }
+
+  .nav { flex-direction: row; }
+
+  .content { padding: 16px; }
 }

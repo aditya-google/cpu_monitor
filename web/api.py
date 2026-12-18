@@ -7,6 +7,7 @@ Run from the cpu-monitor directory:
 Endpoints (also documented at /docs):
     GET /             dashboard page (static/index.html)
     GET /api          service info
+    GET /api/summary  dashboard payload: health + host + latest in one request
     GET /api/health   database status + sample freshness (stale detection)
     GET /api/host     hostname, boot time, live uptime
     GET /api/latest   latest CPU, memory, swap and disk snapshot
@@ -25,7 +26,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -44,7 +45,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 app = FastAPI(
     title="CPU Monitor API",
     description="Read-only API for the CPU / memory / disk monitor database.",
-    version="0.1.0",
+    version="0.2.0",
 )
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -120,6 +121,14 @@ class LatestResponse(BaseModel):
     disk: DiskSnapshot | None = None
 
 
+class SummaryResponse(BaseModel):
+    """Single-call dashboard payload (one connection, one consistent snapshot)."""
+
+    health: HealthResponse
+    host: HostResponse | None = None
+    latest: LatestResponse | None = None
+
+
 # ---------------------------------------------------------------------------
 # Database access
 # ---------------------------------------------------------------------------
@@ -162,53 +171,24 @@ def _latest_timestamp(connection: sqlite3.Connection) -> str | None:
     return row[0] if row is not None else None
 
 
-# ---------------------------------------------------------------------------
-# Endpoints
-# ---------------------------------------------------------------------------
-
-@app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    """Serve the dashboard page."""
-    return FileResponse(STATIC_DIR / "index.html")
-
-
-@app.get("/api", tags=["meta"])
-def api_info() -> dict:
-    return {
-        "service": "CPU Monitor API",
-        "version": app.version,
-        "docs": "/docs",
-        "dashboard": "/",
-        "endpoints": ["/api/health", "/api/host", "/api/latest"],
-    }
-
-
-@app.get(
-    "/api/health",
-    response_model=HealthResponse,
-    responses={503: {"model": HealthResponse}},
-    tags=["meta"],
-)
-def health():
-    """Database status and freshness of the newest sample."""
-    try:
-        with _db() as connection:
-            latest = _latest_timestamp(connection)
-    except DatabaseUnavailable as exc:
-        payload = HealthResponse(
-            ok=False,
-            database="error",
-            db_path=str(database.DB_PATH),
-            stale=True,
-            error=str(exc),
-        )
-        return JSONResponse(status_code=503, content=payload.model_dump())
-
+def _build_health(latest: str | None) -> HealthResponse:
+    """Health payload from the newest sample timestamp, guarding bad formats."""
     age: float | None = None
     if latest is not None:
-        latest_dt = datetime.fromisoformat(latest)
-        age = max(0.0, (datetime.now(timezone.utc) - latest_dt).total_seconds())
-
+        try:
+            latest_dt = datetime.fromisoformat(latest)
+            if latest_dt.tzinfo is None:
+                raise ValueError("timestamp is missing a timezone offset")
+            age = max(0.0, (datetime.now(timezone.utc) - latest_dt).total_seconds())
+        except ValueError as exc:
+            return HealthResponse(
+                ok=False,
+                database="ok",
+                db_path=str(database.DB_PATH),
+                latest_timestamp=latest,
+                stale=True,
+                error=f"invalid latest timestamp: {exc}",
+            )
     return HealthResponse(
         ok=True,
         database="ok",
@@ -219,62 +199,65 @@ def health():
     )
 
 
-@app.get("/api/host", response_model=HostResponse, tags=["metrics"])
-def host() -> HostResponse:
-    """Host identity, boot time and live uptime."""
-    try:
-        with _db() as connection:
-            row = connection.execute(
-                """
-                SELECT hostname, boot_time, booted_utc, uptime_seconds, updated_at
-                FROM host_uptime
-                LIMIT 1
-                """
-            ).fetchone()
-    except DatabaseUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if row is None:
-        raise HTTPException(status_code=404, detail="no host data recorded yet")
-    return HostResponse(**dict(row))
+def _health_error(error: str) -> HealthResponse:
+    return HealthResponse(
+        ok=False,
+        database="error",
+        db_path=str(database.DB_PATH),
+        stale=True,
+        error=error,
+    )
 
 
-@app.get("/api/latest", response_model=LatestResponse, tags=["metrics"])
-def latest() -> LatestResponse:
-    """Most recent CPU, memory, swap and disk snapshot."""
-    try:
-        with _db() as connection:
-            cpu_row = connection.execute(
-                """
-                SELECT timestamp, cpu_usage, load_1m, load_5m, load_15m, cpu_count
-                FROM cpu_metrics
-                ORDER BY timestamp DESC, id DESC
-                LIMIT 1
-                """
-            ).fetchone()
-            mem_row = connection.execute(
-                """
-                SELECT timestamp, total_bytes, used_bytes, available_bytes,
-                       percent, swap_total_bytes, swap_used_bytes, swap_percent
-                FROM memory_metrics
-                ORDER BY timestamp DESC, id DESC
-                LIMIT 1
-                """
-            ).fetchone()
-            disk_rows = connection.execute(
-                """
-                SELECT timestamp, mountpoint, device, fstype,
-                       total_bytes, used_bytes, free_bytes, percent
-                FROM disk_metrics
-                WHERE timestamp = (SELECT MAX(timestamp) FROM disk_metrics)
-                ORDER BY mountpoint
-                """
-            ).fetchall()
-            latest_ts = _latest_timestamp(connection)
-    except DatabaseUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+def _fetch_host(connection: sqlite3.Connection) -> HostResponse | None:
+    row = connection.execute(
+        """
+        SELECT hostname, boot_time, booted_utc, uptime_seconds, updated_at
+        FROM host_uptime
+        LIMIT 1
+        """
+    ).fetchone()
+    return HostResponse(**dict(row)) if row is not None else None
 
-    if latest_ts is None:
-        raise HTTPException(status_code=404, detail="no samples recorded yet")
+
+def _fetch_snapshot(connection: sqlite3.Connection) -> LatestResponse | None:
+    """Latest CPU/memory/disk snapshot; None when no samples exist yet.
+
+    The newest timestamp is derived from the fetched rows themselves, so no
+    extra MAX() aggregate query is needed.
+    """
+    cpu_row = connection.execute(
+        """
+        SELECT timestamp, cpu_usage, load_1m, load_5m, load_15m, cpu_count
+        FROM cpu_metrics
+        ORDER BY timestamp DESC, id DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    mem_row = connection.execute(
+        """
+        SELECT timestamp, total_bytes, used_bytes, available_bytes,
+               percent, swap_total_bytes, swap_used_bytes, swap_percent
+        FROM memory_metrics
+        ORDER BY timestamp DESC, id DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    disk_rows = connection.execute(
+        """
+        SELECT timestamp, mountpoint, device, fstype,
+               total_bytes, used_bytes, free_bytes, percent
+        FROM disk_metrics
+        WHERE timestamp = (SELECT MAX(timestamp) FROM disk_metrics)
+        ORDER BY mountpoint
+        """
+    ).fetchall()
+
+    timestamps = [row["timestamp"] for row in (cpu_row, mem_row) if row is not None]
+    if disk_rows:
+        timestamps.append(disk_rows[0]["timestamp"])
+    if not timestamps:
+        return None
 
     cpu = CpuSnapshot(**dict(cpu_row)) if cpu_row is not None else None
 
@@ -314,5 +297,114 @@ def latest() -> LatestResponse:
         )
 
     return LatestResponse(
-        timestamp=latest_ts, cpu=cpu, memory=memory, swap=swap, disk=disk
+        timestamp=max(timestamps), cpu=cpu, memory=memory, swap=swap, disk=disk
     )
+
+
+@app.middleware("http")
+async def no_store_api_responses(request: Request, call_next):
+    """API data is live; never let browsers or proxies cache it."""
+    response = await call_next(request)
+    if request.url.path.startswith("/api"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    """Serve the dashboard page."""
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api", tags=["meta"])
+def api_info() -> dict:
+    return {
+        "service": "CPU Monitor API",
+        "version": app.version,
+        "docs": "/docs",
+        "dashboard": "/",
+        "endpoints": ["/api/summary", "/api/health", "/api/host", "/api/latest"],
+    }
+
+
+@app.get(
+    "/api/summary",
+    response_model=SummaryResponse,
+    responses={503: {"model": SummaryResponse}},
+    tags=["metrics"],
+)
+def summary():
+    """Dashboard payload: health, host and latest from one connection.
+
+    Unlike the granular endpoints, an empty database is not an error here:
+    host and latest are returned as null with health.ok = true, so a fresh
+    install renders as "waiting for data" instead of a failed request.
+    """
+    try:
+        with _db() as connection:
+            snapshot = _fetch_snapshot(connection)
+            host_row = _fetch_host(connection)
+    except DatabaseUnavailable as exc:
+        payload = SummaryResponse(health=_health_error(str(exc)))
+        return JSONResponse(status_code=503, content=payload.model_dump())
+
+    health_payload = _build_health(
+        snapshot.timestamp if snapshot is not None else None
+    )
+    payload = SummaryResponse(
+        health=health_payload, host=host_row, latest=snapshot
+    )
+    if not health_payload.ok:
+        return JSONResponse(status_code=503, content=payload.model_dump())
+    return payload
+
+
+@app.get(
+    "/api/health",
+    response_model=HealthResponse,
+    responses={503: {"model": HealthResponse}},
+    tags=["meta"],
+)
+def health():
+    """Database status and freshness of the newest sample."""
+    try:
+        with _db() as connection:
+            latest = _latest_timestamp(connection)
+    except DatabaseUnavailable as exc:
+        payload = _health_error(str(exc))
+        return JSONResponse(status_code=503, content=payload.model_dump())
+
+    payload = _build_health(latest)
+    if not payload.ok:
+        return JSONResponse(status_code=503, content=payload.model_dump())
+    return payload
+
+
+@app.get("/api/host", response_model=HostResponse, tags=["metrics"])
+def host() -> HostResponse:
+    """Host identity, boot time and live uptime."""
+    try:
+        with _db() as connection:
+            result = _fetch_host(connection)
+    except DatabaseUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="no host data recorded yet")
+    return result
+
+
+@app.get("/api/latest", response_model=LatestResponse, tags=["metrics"])
+def latest() -> LatestResponse:
+    """Most recent CPU, memory, swap and disk snapshot."""
+    try:
+        with _db() as connection:
+            snapshot = _fetch_snapshot(connection)
+    except DatabaseUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="no samples recorded yet")
+    return snapshot
