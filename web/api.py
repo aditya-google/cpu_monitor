@@ -302,11 +302,10 @@ def _fetch_snapshot(connection: sqlite3.Connection) -> LatestResponse | None:
 
 
 @app.middleware("http")
-async def no_store_api_responses(request: Request, call_next):
-    """API data is live; never let browsers or proxies cache it."""
+async def no_store_responses(request: Request, call_next):
+    """API data and dashboard assets change live; never cache them locally."""
     response = await call_next(request)
-    if request.url.path.startswith("/api"):
-        response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 

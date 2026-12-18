@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CPU Monitor</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=1">
+  <script src="/static/app.js?v=1" defer></script>
 </head>
 <body>
   <div class="layout">
@@ -20,7 +20,7 @@
     <div class="content">
       <header class="topbar">
         <div>
-          <h1 id="page-title">Monitor</h1>
+          <h1 id="page-title">monitor-test</h1>
         </div>
         <div class="status-box">
           <span id="status" class="status loading">Loading…</span>
@@ -57,12 +57,15 @@
               <span class="mount-tag" id="disk-worst"></span>
             </p>
             <p class="detail" id="disk-detail">—</p>
-            <table class="mounts" id="disk-mounts" aria-label="Disk usage per mount point">
-              <thead>
-                <tr><th>Mount</th><th>Used / Total</th><th>%</th></tr>
-              </thead>
-              <tbody></tbody>
-            </table>
+            <details class="mount-details">
+              <summary>Mount points</summary>
+              <table class="mounts" id="disk-mounts" aria-label="Disk usage per mount point">
+                <thead>
+                  <tr><th>Mount</th><th>Used / Total</th><th>%</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </details>
           </section>
 
           <section class="card" aria-labelledby="uptime-title">

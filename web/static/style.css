@@ -195,6 +195,59 @@ h1 { font-size: 1.45rem; margin: 0; }
   line-height: 1.4;
 }
 
+.mount-details {
+  margin-top: 10px;
+  position: relative;
+}
+
+/* When open, the mount table overlays below the card instead of growing it,
+   so other cards keep exactly the same width and height. */
+.mount-details[open] .mounts {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  box-shadow: 0 8px 20px rgba(16, 42, 67, 0.15);
+}
+
+.mount-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+  list-style: none;
+}
+
+.mount-details summary::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 6px;
+}
+
+.mount-details[open] summary::before {
+  content: "▾";
+}
+
+.mount-details summary:hover {
+  color: var(--text);
+}
+
+.mount-details summary:focus-visible {
+  outline: 2px solid #9fc3ff;
+  outline-offset: 2px;
+}
+
+.mount-details .mounts {
+  margin-top: 8px;
+}
+
 .mounts {
   width: 100%;
   margin-top: 10px;

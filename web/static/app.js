@@ -3,7 +3,7 @@
 const POLL_MS = 5000;
 
 const TABS = {
-  monitor: { title: "Monitor" },
+  monitor: { title: "monitor-test" },
   settings: { title: "Settings" },
 };
 
