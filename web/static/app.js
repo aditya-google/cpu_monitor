@@ -129,7 +129,6 @@ function renderSettings(health) {
 
 function renderLatest(latest) {
   if (!latest) {
-    setText("sample-time", "Sample: —");
     setText("cpu-value", "—");
     setText("cpu-detail", "—");
     setText("mem-value", "—");
@@ -142,8 +141,6 @@ function renderLatest(latest) {
     $("disk-mounts").querySelector("tbody").replaceChildren();
     return;
   }
-
-  setText("sample-time", `Sample: ${fmtDateTime(latest.timestamp)}`);
 
   const cpu = latest.cpu;
   if (cpu) {
@@ -209,12 +206,10 @@ function renderLatest(latest) {
 
 function renderHost(host) {
   if (!host) {
-    setText("hostname", "—");
     setText("uptime-value", "—");
     setText("uptime-detail", "—");
     return;
   }
-  setText("hostname", host.hostname || "—");
   setText("uptime-value", fmtUptime(host.uptime_seconds));
   setText("uptime-detail", `Booted ${fmtDateTime(host.booted_utc)}`);
 }
