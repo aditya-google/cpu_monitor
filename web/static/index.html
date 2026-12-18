@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CPU Monitor</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>CPU Monitor</h1>
+      <p class="subtitle" id="hostname">—</p>
+    </div>
+    <div class="status-area">
+      <span id="status" class="status loading">Loading…</span>
+      <span id="sample-time" class="muted">Sample: —</span>
+      <span id="last-updated" class="muted">Last fetch: —</span>
+    </div>
+  </header>
+
+  <p id="message" class="message hidden" role="status"></p>
+
+  <main class="grid">
+    <section class="card" aria-labelledby="cpu-title">
+      <h2 id="cpu-title">CPU</h2>
+      <p class="value" id="cpu-value">—</p>
+      <p class="detail" id="cpu-detail">—</p>
+    </section>
+
+    <section class="card" aria-labelledby="mem-title">
+      <h2 id="mem-title">Memory</h2>
+      <p class="value" id="mem-value">—</p>
+      <p class="detail" id="mem-detail">—</p>
+    </section>
+
+    <section class="card" aria-labelledby="swap-title">
+      <h2 id="swap-title">Swap</h2>
+      <p class="value" id="swap-value">—</p>
+      <p class="detail" id="swap-detail">—</p>
+    </section>
+
+    <section class="card" aria-labelledby="disk-title">
+      <h2 id="disk-title">Disk</h2>
+      <p class="value">
+        <span id="disk-value">—</span>
+        <span class="mount-tag" id="disk-worst"></span>
+      </p>
+      <p class="detail" id="disk-detail">—</p>
+      <table class="mounts" id="disk-mounts" aria-label="Disk usage per mount point">
+        <thead>
+          <tr><th>Mount</th><th>Used / Total</th><th>%</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section class="card" aria-labelledby="uptime-title">
+      <h2 id="uptime-title">Uptime</h2>
+      <p class="value" id="uptime-value">—</p>
+      <p class="detail" id="uptime-detail">—</p>
+    </section>
+  </main>
+
+  <footer class="footer muted">Read-only API · refreshes every 5 seconds</footer>
+</body>
+</html>
