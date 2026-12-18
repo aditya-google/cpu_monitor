@@ -21,6 +21,7 @@ reads run while monitor.py is writing.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sqlite3
@@ -62,10 +63,12 @@ LOG_SINCE_SECONDS: dict[str, int | None] = {
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
+logger = logging.getLogger("cpu_monitor.api")
+
 app = FastAPI(
     title="CPU Monitor API",
     description="Read-only API for the CPU / memory / disk monitor database.",
-    version="0.3.0",
+    version="0.4.0",
 )
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -78,7 +81,6 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 class HealthResponse(BaseModel):
     ok: bool
     database: str
-    db_path: str
     latest_timestamp: str | None = None
     age_seconds: float | None = None
     stale: bool = True
@@ -157,7 +159,6 @@ class LogEntry(BaseModel):
 
 
 class LogsResponse(BaseModel):
-    log_path: str
     exists: bool
     generated_at: str
     total_matched: int
@@ -173,24 +174,55 @@ class LogsResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 class DatabaseUnavailable(RuntimeError):
-    """The database cannot be opened or queried."""
+    """The database cannot be opened / is temporarily unavailable (HTTP 503)."""
+
+
+class DatabaseQueryError(RuntimeError):
+    """A query failed after opening the DB; details stay in server logs (HTTP 500)."""
+
+
+# SQLite OperationalError messages that mean "temporarily unavailable" rather
+# than "the query/schema is broken".
+_UNAVAILABLE_HINTS = (
+    "unable to open database file",
+    "database is locked",
+    "disk i/o error",
+    "readonly database",
+)
 
 
 @contextmanager
 def _db():
-    """Yield a SELECT-only connection and always close it."""
+    """Yield a SELECT-only connection and always close it.
+
+    Connection/setup failures raise DatabaseUnavailable (generic 503).
+    Query failures raise DatabaseQueryError (generic 500) so internal SQL
+    error text is never sent to clients.
+    """
     uri = f"{database.DB_PATH.resolve().as_uri()}?mode=rw"
     try:
         connection = sqlite3.connect(uri, uri=True, timeout=5.0)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA query_only = ON")
-        connection.execute("PRAGMA busy_timeout = 5000")
     except sqlite3.Error as exc:
-        raise DatabaseUnavailable(f"cannot open database: {exc}") from exc
+        logger.warning("database unavailable: %s", exc)
+        raise DatabaseUnavailable("database unavailable") from exc
     try:
-        yield connection
-    except sqlite3.Error as exc:
-        raise DatabaseUnavailable(str(exc)) from exc
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA busy_timeout = 5000")
+        except sqlite3.Error as exc:
+            logger.warning("database unavailable during setup: %s", exc)
+            raise DatabaseUnavailable("database unavailable") from exc
+        try:
+            yield connection
+        except sqlite3.OperationalError as exc:
+            message = str(exc).lower()
+            if any(hint in message for hint in _UNAVAILABLE_HINTS):
+                logger.warning("database unavailable during query: %s", exc)
+                raise DatabaseUnavailable("database unavailable") from exc
+            raise DatabaseQueryError("database query failed") from exc
+        except sqlite3.Error as exc:
+            raise DatabaseQueryError("database query failed") from exc
     finally:
         connection.close()
 
@@ -219,32 +251,29 @@ def _build_health(latest: str | None) -> HealthResponse:
             if latest_dt.tzinfo is None:
                 raise ValueError("timestamp is missing a timezone offset")
             age = max(0.0, (datetime.now(timezone.utc) - latest_dt).total_seconds())
-        except ValueError as exc:
+        except ValueError:
             return HealthResponse(
                 ok=False,
                 database="ok",
-                db_path=str(database.DB_PATH),
-                latest_timestamp=latest,
+                latest_timestamp=None,
                 stale=True,
-                error=f"invalid latest timestamp: {exc}",
+                error="invalid latest timestamp",
             )
     return HealthResponse(
         ok=True,
         database="ok",
-        db_path=str(database.DB_PATH),
         latest_timestamp=latest,
         age_seconds=round(age, 1) if age is not None else None,
         stale=age is None or age > STALE_AFTER_SECONDS,
     )
 
 
-def _health_error(error: str) -> HealthResponse:
+def _health_error() -> HealthResponse:
     return HealthResponse(
         ok=False,
         database="error",
-        db_path=str(database.DB_PATH),
         stale=True,
-        error=error,
+        error="database unavailable",
     )
 
 
@@ -429,6 +458,18 @@ async def no_store_responses(request: Request, call_next):
     return response
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Return a generic JSON 500; details go to the server log only."""
+    logger.exception("unhandled error while serving %s %s", request.method,
+                     request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -469,8 +510,8 @@ def summary():
         with _db() as connection:
             snapshot = _fetch_snapshot(connection)
             host_row = _fetch_host(connection)
-    except DatabaseUnavailable as exc:
-        payload = SummaryResponse(health=_health_error(str(exc)))
+    except DatabaseUnavailable:
+        payload = SummaryResponse(health=_health_error())
         return JSONResponse(status_code=503, content=payload.model_dump())
 
     health_payload = _build_health(
@@ -495,8 +536,8 @@ def health():
     try:
         with _db() as connection:
             latest = _latest_timestamp(connection)
-    except DatabaseUnavailable as exc:
-        payload = _health_error(str(exc))
+    except DatabaseUnavailable:
+        payload = _health_error()
         return JSONResponse(status_code=503, content=payload.model_dump())
 
     payload = _build_health(latest)
@@ -512,7 +553,7 @@ def host() -> HostResponse:
         with _db() as connection:
             result = _fetch_host(connection)
     except DatabaseUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
     if result is None:
         raise HTTPException(status_code=404, detail="no host data recorded yet")
     return result
@@ -525,7 +566,7 @@ def latest() -> LatestResponse:
         with _db() as connection:
             snapshot = _fetch_snapshot(connection)
     except DatabaseUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
     if snapshot is None:
         raise HTTPException(status_code=404, detail="no samples recorded yet")
     return snapshot
@@ -556,7 +597,6 @@ def logs(
     now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
     if not path.exists():
         return LogsResponse(
-            log_path=str(path),
             exists=False,
             generated_at=now,
             total_matched=0,
@@ -567,11 +607,13 @@ def logs(
             entries=[],
         )
     if not path.is_file():
-        raise HTTPException(status_code=503, detail=f"log path is not a file: {path}")
+        logger.warning("log path is not a regular file")
+        raise HTTPException(status_code=503, detail="log file unavailable")
     try:
         parsed, tail_cut = _parse_log_tail(path)
     except OSError as exc:
-        raise HTTPException(status_code=503, detail=f"cannot read log file: {exc}") from exc
+        logger.warning("cannot read log file: %s", exc)
+        raise HTTPException(status_code=503, detail="log file unavailable") from exc
 
     matched = _filter_log_entries(
         parsed, level=level, source=source, search=search, since=since
@@ -591,7 +633,6 @@ def logs(
         for entry in selected
     ]
     return LogsResponse(
-        log_path=str(path),
         exists=True,
         generated_at=now,
         total_matched=total_matched,

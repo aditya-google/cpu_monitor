@@ -307,7 +307,7 @@ function renderLogs() {
   };
 
   if (!meta.exists) {
-    emptyRow(`No log file yet at ${meta.log_path}. It will appear once the monitor starts.`);
+    emptyRow("No log file yet. It will appear once the monitor starts.");
     return;
   }
   if (logsState.entries.length === 0) {
