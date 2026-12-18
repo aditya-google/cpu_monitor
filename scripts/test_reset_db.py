@@ -33,7 +33,7 @@ def check(name: str, condition: bool, detail: str = "") -> None:
 def make_project(tmp: Path) -> Path:
     project = tmp / "project"
     (project / "scripts").mkdir(parents=True)
-    for name in ("monitor.py", "collectors.py", "database.py"):
+    for name in ("monitor.py", "collectors.py", "database.py", "log_paths.py"):
         shutil.copy2(ROOT / name, project / name)
     shutil.copy2(ROOT / "scripts" / "reset_db.sh",
                  project / "scripts" / "reset_db.sh")

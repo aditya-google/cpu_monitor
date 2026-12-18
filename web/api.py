@@ -11,6 +11,7 @@ Endpoints (also documented at /docs):
     GET /api/health   database status + sample freshness (stale detection)
     GET /api/host     hostname, boot time, live uptime
     GET /api/latest   latest CPU, memory, swap and disk snapshot
+    GET /api/logs     parsed tail of the monitor log file (read-only)
 
 The API never writes to the database: connections are opened with mode=rw
 (so a missing database is not silently created) and PRAGMA query_only = ON.
@@ -20,13 +21,16 @@ reads run while monitor.py is writing.
 
 from __future__ import annotations
 
+import os
+import re
 import sqlite3
 import sys
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -36,16 +40,32 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import database  # noqa: E402
+import log_paths  # noqa: E402
 
 # A sample every 5 s -> 15 s without a new one means three ticks are missing.
 STALE_AFTER_SECONDS = 15.0
+
+# Logs: only the tail of the file is read per request, and only an allowlisted
+# set of sources/levels/date ranges can be requested.
+LOG_SOURCE = "monitor"
+LOG_READ_LIMIT_BYTES = 1_000_000
+LOG_LINE_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),(\d{3})\s+"
+    r"(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(.*)$"
+)
+LOG_SINCE_SECONDS: dict[str, int | None] = {
+    "1h": 3600,
+    "24h": 24 * 3600,
+    "7d": 7 * 24 * 3600,
+    "all": None,
+}
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(
     title="CPU Monitor API",
     description="Read-only API for the CPU / memory / disk monitor database.",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -127,6 +147,23 @@ class SummaryResponse(BaseModel):
     health: HealthResponse
     host: HostResponse | None = None
     latest: LatestResponse | None = None
+
+
+class LogEntry(BaseModel):
+    timestamp: str
+    level: str
+    source: str
+    message: str
+
+
+class LogsResponse(BaseModel):
+    log_path: str
+    exists: bool
+    generated_at: str
+    total_matched: int
+    returned: int
+    truncated: bool
+    entries: list[LogEntry]
 
 
 # ---------------------------------------------------------------------------
@@ -301,6 +338,87 @@ def _fetch_snapshot(connection: sqlite3.Connection) -> LatestResponse | None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Log file reading
+# ---------------------------------------------------------------------------
+
+def _parse_log_tail(path: Path) -> tuple[list[dict], bool]:
+    """Parse monitor log lines from the tail of a file, oldest entry first.
+
+    Returns (entries, tail_cut). Continuation lines (e.g. tracebacks) are
+    appended to the previous entry's message. Lines before the read window
+    that do not match the log format are skipped.
+    """
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        size = handle.tell()
+        tail_cut = size > LOG_READ_LIMIT_BYTES
+        if tail_cut:
+            handle.seek(size - LOG_READ_LIMIT_BYTES)
+            handle.readline()  # discard the partial first line
+        else:
+            handle.seek(0)
+        data = handle.read()
+
+    text = data.decode("utf-8", errors="replace")
+    entries: list[dict] = []
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip("\r")
+        match = LOG_LINE_RE.match(line)
+        if match is not None:
+            stamp, millis, level, message = match.groups()
+            try:
+                parsed = datetime.strptime(
+                    f"{stamp}.{millis}", "%Y-%m-%d %H:%M:%S.%f"
+                ).astimezone()
+            except ValueError:
+                continue
+            entries.append(
+                {
+                    "dt": parsed,
+                    "level": level,
+                    "source": LOG_SOURCE,
+                    "message": message,
+                }
+            )
+        elif entries and line.strip():
+            entries[-1]["message"] += "\n" + line
+    return entries, tail_cut
+
+
+def _filter_log_entries(
+    entries: list[dict],
+    *,
+    level: str | None,
+    source: str | None,
+    search: str | None,
+    since: str,
+) -> list[dict]:
+    """Apply the allowlisted filters and return matches newest-first."""
+    seconds = LOG_SINCE_SECONDS[since]
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(seconds=seconds)
+        if seconds is not None
+        else None
+    )
+    needle = search.strip().casefold() if search else ""
+    matched: list[dict] = []
+    for entry in entries:
+        if level is not None and entry["level"] != level:
+            continue
+        if source is not None and entry["source"] != source:
+            continue
+        if cutoff is not None and entry["dt"] < cutoff:
+            continue
+        if needle:
+            haystack = f"{entry['message']}\n{entry['level']}\n{entry['source']}"
+            if needle not in haystack.casefold():
+                continue
+        matched.append(entry)
+    matched.reverse()
+    return matched
+
+
 @app.middleware("http")
 async def no_store_responses(request: Request, call_next):
     """API data and dashboard assets change live; never cache them locally."""
@@ -326,7 +444,9 @@ def api_info() -> dict:
         "version": app.version,
         "docs": "/docs",
         "dashboard": "/",
-        "endpoints": ["/api/summary", "/api/health", "/api/host", "/api/latest"],
+        "endpoints": [
+            "/api/summary", "/api/health", "/api/host", "/api/latest", "/api/logs"
+        ],
     }
 
 
@@ -407,3 +527,64 @@ def latest() -> LatestResponse:
     if snapshot is None:
         raise HTTPException(status_code=404, detail="no samples recorded yet")
     return snapshot
+
+
+@app.get(
+    "/api/logs",
+    response_model=LogsResponse,
+    responses={503: {"description": "log file cannot be read"}},
+    tags=["logs"],
+)
+def logs(
+    lines: int = Query(200, ge=1, le=1000),
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None,
+    source: Literal["monitor"] | None = None,
+    search: str | None = Query(None, max_length=200),
+    since: Literal["1h", "24h", "7d", "all"] = "24h",
+) -> LogsResponse:
+    """Tail of the monitor log file, newest entries first.
+
+    A missing log file is not an error: exists=false with no entries lets the
+    dashboard show a friendly empty state.
+    """
+    path = log_paths.resolve_log_path()
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    if not path.exists():
+        return LogsResponse(
+            log_path=str(path),
+            exists=False,
+            generated_at=now,
+            total_matched=0,
+            returned=0,
+            truncated=False,
+            entries=[],
+        )
+    if not path.is_file():
+        raise HTTPException(status_code=503, detail=f"log path is not a file: {path}")
+    try:
+        parsed, tail_cut = _parse_log_tail(path)
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=f"cannot read log file: {exc}") from exc
+
+    matched = _filter_log_entries(
+        parsed, level=level, source=source, search=search, since=since
+    )
+    selected = matched[:lines]
+    entries = [
+        LogEntry(
+            timestamp=entry["dt"].isoformat(timespec="milliseconds"),
+            level=entry["level"],
+            source=entry["source"],
+            message=entry["message"],
+        )
+        for entry in selected
+    ]
+    return LogsResponse(
+        log_path=str(path),
+        exists=True,
+        generated_at=now,
+        total_matched=len(matched),
+        returned=len(entries),
+        truncated=tail_cut or len(matched) > len(entries),
+        entries=entries,
+    )

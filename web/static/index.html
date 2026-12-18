@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CPU Monitor</title>
-  <link rel="stylesheet" href="/static/style.css?v=1">
-  <script src="/static/app.js?v=1" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=2">
+  <script src="/static/app.js?v=2" defer></script>
 </head>
 <body>
   <div class="layout">
@@ -13,6 +13,7 @@
       <div class="brand">CPU Monitor</div>
       <nav class="nav" aria-label="Sections">
         <button class="nav-item active" type="button" data-tab="monitor" aria-current="page">Monitor</button>
+        <button class="nav-item" type="button" data-tab="logs">Logs</button>
         <button class="nav-item" type="button" data-tab="settings">Settings</button>
       </nav>
     </aside>
@@ -78,6 +79,70 @@
         </div>
       </main>
 
+      <section id="view-logs" class="view hidden" aria-label="Logs">
+        <div class="logs-stack">
+          <section class="card logs-toolbar" aria-label="Log filters">
+            <div class="filter-row">
+              <label class="filter-field">
+                <span>Log Source</span>
+                <select id="logs-source">
+                  <option value="">All Sources</option>
+                  <option value="monitor">monitor</option>
+                </select>
+              </label>
+              <label class="filter-field">
+                <span>Level</span>
+                <select id="logs-level">
+                  <option value="">All Levels</option>
+                  <option value="INFO">INFO</option>
+                  <option value="WARNING">WARN</option>
+                  <option value="ERROR">ERROR</option>
+                </select>
+              </label>
+              <label class="filter-field">
+                <span>Date Range</span>
+                <select id="logs-since">
+                  <option value="1h">Last 1 hour</option>
+                  <option value="24h" selected>Last 24 hours</option>
+                  <option value="7d">Last 7 days</option>
+                  <option value="all">All time</option>
+                </select>
+              </label>
+              <div class="filter-actions">
+                <button id="logs-search-toggle" class="icon-btn" type="button" aria-label="Search logs" aria-expanded="false" aria-controls="logs-search-row" title="Search">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                </button>
+                <button id="logs-refresh" class="icon-btn" type="button" aria-label="Refresh logs" title="Refresh">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                </button>
+              </div>
+            </div>
+            <div id="logs-search-row" class="search-row hidden">
+              <input id="logs-search" type="search" placeholder="Search logs…" maxlength="200" aria-label="Search logs">
+              <button id="logs-search-clear" class="text-btn" type="button">Clear</button>
+            </div>
+          </section>
+
+          <section class="card logs-card" aria-label="Log entries">
+            <div class="logs-card-head">
+              <h2>Log Entries</h2>
+              <button id="logs-download" class="icon-btn" type="button" aria-label="Download logs" title="Download logs">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></svg>
+              </button>
+            </div>
+            <p id="logs-error" class="logs-error hidden" role="alert"></p>
+            <div class="logs-table-wrap">
+              <table class="logs-table" id="logs-table" aria-label="Log entries">
+                <thead>
+                  <tr><th>Timestamp</th><th>Level</th><th>Source</th><th>Message</th></tr>
+                </thead>
+                <tbody id="logs-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
+
       <section id="view-settings" class="view hidden" aria-label="Settings">
         <div class="grid">
           <section class="card">
@@ -101,6 +166,7 @@
               <dt>DISK_WARN_PERCENT</dt><dd>disk warning threshold (default 85)</dd>
               <dt>RETENTION_DAYS</dt><dd>history kept per metric table (default 30)</dd>
               <dt>PRUNE_TABLES</dt><dd>tables pruned by retention (default cpu, memory, disk)</dd>
+              <dt>CPU_MONITOR_LOG</dt><dd>log file path written by the monitor and shown in Logs (default logs/monitor.log)</dd>
             </dl>
           </section>
         </div>

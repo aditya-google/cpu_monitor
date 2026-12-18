@@ -11,9 +11,16 @@ import os
 import signal
 import sys
 import time
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 import collectors
 import database
+import log_paths
+
+LOG_FORMAT = "%(asctime)s %(levelname)-8s %(message)s"
+LOG_MAX_BYTES = 5 * 1024 * 1024
+LOG_BACKUP_COUNT = 3
 
 _running = True
 # key -> monotonic time of the last warning, for cooldown + recovery logging
@@ -123,18 +130,51 @@ def _collect(cpu, memory, disk):
     return cpu, memory, disk
 
 
+def _configure_logging() -> Path | None:
+    """Log to the console as before, plus a rotating file the dashboard tails.
+
+    Returns the log file path, or None if the file could not be opened (the
+    monitor still runs with console logging only).
+    """
+    formatter = logging.Formatter(LOG_FORMAT)
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    handlers[0].setFormatter(formatter)
+
+    log_file = log_paths.resolve_log_path()
+    try:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_file,
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        logging.basicConfig(level=logging.INFO, handlers=handlers)
+        log.warning(
+            "cannot open log file %s (%s); logging to console only",
+            log_file, exc,
+        )
+        return None
+
+    file_handler.setFormatter(formatter)
+    handlers.append(file_handler)
+    logging.basicConfig(level=logging.INFO, handlers=handlers)
+    return log_file
+
+
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)-8s %(message)s",
-    )
     if not sys.platform.startswith("linux"):
+        logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
         log.error(
             "monitor.py supports Linux only (WSL2 counts as Linux); "
             "detected platform %r",
             sys.platform,
         )
         raise SystemExit(2)
+    log_file = _configure_logging()
+    if log_file is not None:
+        log.info("log file: %s", log_file)
     signal.signal(signal.SIGINT, _handle_stop)
     signal.signal(signal.SIGTERM, _handle_stop)
 

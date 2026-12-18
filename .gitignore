@@ -1,6 +1,9 @@
 # Runtime data: the local SQLite database and its -wal / -shm files
 data/
 
+# Runtime logs written by monitor.py (rotated files included)
+logs/
+
 # Python bytecode caches (regenerated automatically on import)
 __pycache__/
 *.pyc

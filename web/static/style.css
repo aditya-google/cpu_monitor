@@ -309,6 +309,213 @@ h1 { font-size: 1.45rem; margin: 0; }
   text-align: center;
 }
 
+/* -- Logs ----------------------------------------------------------------- */
+
+.logs-stack {
+  max-width: 1100px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.filter-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.filter-field > span {
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.filter-field select,
+.search-row input {
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--text);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+
+.filter-field select {
+  min-width: 140px;
+  cursor: pointer;
+}
+
+.filter-field select:focus-visible,
+.search-row input:focus-visible,
+.icon-btn:focus-visible,
+.text-btn:focus-visible {
+  outline: 2px solid #9fc3ff;
+  outline-offset: 1px;
+}
+
+.filter-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  color: var(--text);
+  background: #f8fafc;
+}
+
+.icon-btn.active {
+  color: #1f5fbf;
+  border-color: #9fc3ff;
+  background: #eef5ff;
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.search-row.hidden { display: none; }
+
+.search-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.text-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #1f5fbf;
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.text-btn:hover { background: #eef5ff; }
+
+.logs-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.logs-card-head h2 { margin: 0; }
+
+.logs-error {
+  margin: 0 0 10px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #fde8e8;
+  border: 1px solid #f3b4b4;
+  color: var(--error);
+  font-size: 0.85rem;
+}
+
+.logs-error.hidden { display: none; }
+
+.logs-table-wrap { overflow-x: auto; }
+
+.logs-table {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.logs-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.78rem;
+  padding: 6px 12px 8px 0;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.logs-table th:nth-child(1) { width: 180px; }
+.logs-table th:nth-child(2) { width: 92px; }
+.logs-table th:nth-child(3) { width: 96px; }
+
+.logs-table td {
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid #eef2f6;
+  vertical-align: top;
+}
+
+.logs-table tbody tr:last-child td { border-bottom: 0; }
+
+.logs-time {
+  white-space: nowrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.logs-source {
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.logs-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.level-pill {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.5;
+}
+
+.level-info { background: #e6f4ea; color: #0b7a3b; }
+.level-warn { background: #fff4e5; color: #b45309; }
+.level-error { background: #fde8e8; color: #b42318; }
+.level-debug { background: #eef2f6; color: #52606d; }
+
+.logs-empty-cell {
+  text-align: center;
+  color: var(--muted);
+  padding: 22px 8px !important;
+}
+
 /* -- Small screens -------------------------------------------------------- */
 
 @media (max-width: 720px) {
@@ -327,4 +534,6 @@ h1 { font-size: 1.45rem; margin: 0; }
   .nav { flex-direction: row; }
 
   .content { padding: 16px; }
+
+  .filter-actions { margin-left: 0; }
 }

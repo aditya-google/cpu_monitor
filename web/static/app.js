@@ -4,12 +4,32 @@ const POLL_MS = 5000;
 
 const TABS = {
   monitor: { title: "monitor-test" },
+  logs: { title: "Logs" },
   settings: { title: "Settings" },
 };
 
 const $ = (id) => document.getElementById(id);
 
+const LOGS_PAGE_SIZE = 200;
+const MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 let busy = false;
+let activeTab = "monitor";
+let logsBusy = false;
+let logsQueued = false;
+
+const logsState = {
+  source: "",
+  level: "",
+  since: "24h",
+  search: "",
+  entries: [],
+  meta: null,
+  error: null,
+};
 
 // -- Formatting helpers ----------------------------------------------------
 
@@ -53,6 +73,27 @@ function parseUtc(text) {
 function fmtDateTime(text) {
   const date = parseUtc(text);
   return date ? date.toLocaleString() : "—";
+}
+
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+function fmtLogTimestamp(text) {
+  const date = parseUtc(text);
+  if (!date) return "—";
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()} ` +
+    `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+function rawLogLine(entry) {
+  const date = parseUtc(entry.timestamp);
+  const level = String(entry.level || "INFO");
+  if (!date) return `${entry.timestamp} ${level} ${entry.message}`;
+  const stamp = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ` +
+    `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())},` +
+    String(date.getMilliseconds()).padStart(3, "0");
+  return `${stamp} ${level.padEnd(8)} ${entry.message}`;
 }
 
 // -- DOM helpers -----------------------------------------------------------
@@ -101,6 +142,7 @@ function showMessage(text) {
 
 function activateTab(name) {
   if (!(name in TABS)) name = "monitor";
+  activeTab = name;
 
   for (const button of document.querySelectorAll(".nav-item[data-tab]")) {
     const active = button.dataset.tab === name;
@@ -116,6 +158,7 @@ function activateTab(name) {
     if (view) view.classList.toggle("hidden", key !== name);
   }
   setText("page-title", TABS[name].title);
+  if (name === "logs") refreshLogs();
 }
 
 // -- Rendering -------------------------------------------------------------
@@ -214,6 +257,204 @@ function renderHost(host) {
   setText("uptime-detail", `Booted ${fmtDateTime(host.booted_utc)}`);
 }
 
+// -- Logs ------------------------------------------------------------------
+
+function levelClass(level) {
+  switch (level) {
+    case "WARNING":
+    case "WARN":
+      return "warn";
+    case "ERROR":
+    case "CRITICAL":
+      return "error";
+    case "DEBUG":
+      return "debug";
+    default:
+      return "info";
+  }
+}
+
+function levelLabel(level) {
+  return level === "WARNING" ? "WARN" : String(level || "INFO");
+}
+
+function renderLogs() {
+  const tbody = $("logs-tbody");
+  tbody.replaceChildren();
+
+  const errorEl = $("logs-error");
+  if (logsState.error) {
+    errorEl.textContent = logsState.error;
+    errorEl.classList.remove("hidden");
+  } else {
+    errorEl.textContent = "";
+    errorEl.classList.add("hidden");
+  }
+
+  const meta = logsState.meta;
+  if (!meta) return;
+
+  const emptyRow = (text) => {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.className = "logs-empty-cell";
+    cell.textContent = text;
+    row.append(cell);
+    tbody.append(row);
+  };
+
+  if (!meta.exists) {
+    emptyRow(`No log file yet at ${meta.log_path}. It will appear once the monitor starts.`);
+    return;
+  }
+  if (logsState.entries.length === 0) {
+    emptyRow("No log entries match the current filters.");
+    return;
+  }
+
+  for (const entry of logsState.entries) {
+    const row = document.createElement("tr");
+
+    const time = document.createElement("td");
+    time.className = "logs-time";
+    time.textContent = fmtLogTimestamp(entry.timestamp);
+
+    const level = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = `level-pill level-${levelClass(entry.level)}`;
+    pill.textContent = levelLabel(entry.level);
+    level.append(pill);
+
+    const source = document.createElement("td");
+    source.className = "logs-source";
+    source.textContent = entry.source || "monitor";
+
+    const message = document.createElement("td");
+    message.className = "logs-message";
+    message.textContent = entry.message || "";
+
+    row.append(time, level, source, message);
+    tbody.append(row);
+  }
+}
+
+async function refreshLogs() {
+  if (logsBusy) {
+    logsQueued = true;
+    return;
+  }
+  logsBusy = true;
+  try {
+    const params = new URLSearchParams();
+    params.set("lines", String(LOGS_PAGE_SIZE));
+    params.set("since", logsState.since);
+    if (logsState.level) params.set("level", logsState.level);
+    if (logsState.source) params.set("source", logsState.source);
+    const search = logsState.search.trim();
+    if (search) params.set("search", search);
+
+    const data = await getJSON(`/api/logs?${params.toString()}`);
+    logsState.error = null;
+    logsState.meta = data;
+    logsState.entries = Array.isArray(data.entries) ? data.entries : [];
+  } catch (error) {
+    logsState.error = error.message;
+    logsState.meta = null;
+    logsState.entries = [];
+  } finally {
+    setText("last-updated", `Last fetch: ${new Date().toLocaleTimeString()}`);
+    renderLogs();
+    logsBusy = false;
+    if (logsQueued) {
+      logsQueued = false;
+      refreshLogs();
+    }
+  }
+}
+
+function syncSearchToggle() {
+  const open = !$("logs-search-row").classList.contains("hidden");
+  const hasSearch = $("logs-search").value.trim() !== "";
+  $("logs-search-toggle").setAttribute("aria-expanded", String(open));
+  $("logs-search-toggle").classList.toggle("active", open || hasSearch);
+}
+
+function initLogsControls() {
+  $("logs-source").addEventListener("change", (event) => {
+    logsState.source = event.target.value;
+    refreshLogs();
+  });
+  $("logs-level").addEventListener("change", (event) => {
+    logsState.level = event.target.value;
+    refreshLogs();
+  });
+  $("logs-since").addEventListener("change", (event) => {
+    logsState.since = event.target.value;
+    refreshLogs();
+  });
+
+  let searchTimer = null;
+  const applySearch = () => {
+    const value = $("logs-search").value.trim();
+    if (value === logsState.search) return;
+    logsState.search = value;
+    refreshLogs();
+  };
+
+  $("logs-search").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(applySearch, 250);
+    syncSearchToggle();
+  });
+  $("logs-search").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      clearTimeout(searchTimer);
+      applySearch();
+    } else if (event.key === "Escape") {
+      $("logs-search").value = "";
+      clearTimeout(searchTimer);
+      applySearch();
+      syncSearchToggle();
+    }
+  });
+
+  $("logs-search-toggle").addEventListener("click", () => {
+    const row = $("logs-search-row");
+    const open = row.classList.contains("hidden");
+    row.classList.toggle("hidden", !open);
+    syncSearchToggle();
+    if (open) $("logs-search").focus();
+  });
+
+  $("logs-search-clear").addEventListener("click", () => {
+    clearTimeout(searchTimer);
+    $("logs-search").value = "";
+    logsState.search = "";
+    syncSearchToggle();
+    refreshLogs();
+    $("logs-search").focus();
+  });
+
+  $("logs-refresh").addEventListener("click", () => {
+    refreshLogs();
+  });
+
+  $("logs-download").addEventListener("click", () => {
+    if (!logsState.entries.length) return;
+    const text = [...logsState.entries].reverse().map(rawLogLine).join("\n") + "\n";
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "monitor-logs.log";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
+
 // -- Data refresh ----------------------------------------------------------
 
 async function refresh() {
@@ -258,7 +499,10 @@ async function refresh() {
 // Poll after each refresh completes (no setInterval pile-up) and pause while
 // the tab is hidden; becoming visible again triggers an immediate refresh.
 async function pollLoop() {
-  if (!document.hidden) await refresh();
+  if (!document.hidden) {
+    await refresh();
+    if (activeTab === "logs") await refreshLogs();
+  }
   setTimeout(pollLoop, POLL_MS);
 }
 
@@ -273,10 +517,14 @@ for (const button of document.querySelectorAll(".nav-item[data-tab]")) {
   });
 }
 window.addEventListener("hashchange", () => activateTab(location.hash.slice(1)));
+initLogsControls();
 activateTab(location.hash.slice(1) || "monitor");
 
 renderSettings(null);
 pollLoop();
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refresh();
+  if (!document.hidden) {
+    refresh();
+    if (activeTab === "logs") refreshLogs();
+  }
 });
