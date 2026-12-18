@@ -516,6 +516,61 @@ h1 { font-size: 1.45rem; margin: 0; }
   padding: 22px 8px !important;
 }
 
+.logs-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.82rem;
+}
+
+.logs-pagination.hidden { display: none; }
+
+.logs-range {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pager-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.pager-btn:hover:not(:disabled) { background: #f8fafc; }
+
+.pager-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pager-btn:focus-visible {
+  outline: 2px solid #9fc3ff;
+  outline-offset: 1px;
+}
+
+.logs-page-info {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* -- Small screens -------------------------------------------------------- */
 
 @media (max-width: 720px) {

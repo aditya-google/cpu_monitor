@@ -10,7 +10,7 @@ const TABS = {
 
 const $ = (id) => document.getElementById(id);
 
-const LOGS_PAGE_SIZE = 200;
+const LOGS_PAGE_SIZE = 10;
 const MONTHS = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -26,6 +26,7 @@ const logsState = {
   level: "",
   since: "24h",
   search: "",
+  page: 1,
   entries: [],
   meta: null,
   error: null,
@@ -292,6 +293,7 @@ function renderLogs() {
   }
 
   const meta = logsState.meta;
+  renderLogsPagination(meta);
   if (!meta) return;
 
   const emptyRow = (text) => {
@@ -339,25 +341,52 @@ function renderLogs() {
   }
 }
 
+function renderLogsPagination(meta) {
+  const pagination = $("logs-pagination");
+  if (!meta || !meta.exists || !meta.total_matched || !meta.returned) {
+    pagination.classList.add("hidden");
+    return;
+  }
+  const page = meta.page || 1;
+  const totalPages = meta.total_pages || 1;
+  const start = (page - 1) * LOGS_PAGE_SIZE + 1;
+  const end = start + meta.returned - 1;
+  $("logs-range").textContent = `Showing ${start}–${end} of ${meta.total_matched}`;
+  $("logs-page-info").textContent = `Page ${page} of ${totalPages}`;
+  $("logs-prev").disabled = page <= 1;
+  $("logs-next").disabled = page >= totalPages;
+  pagination.classList.remove("hidden");
+}
+
+function logsQueryParams(overrides = {}) {
+  const params = new URLSearchParams();
+  params.set("lines", String(overrides.lines ?? LOGS_PAGE_SIZE));
+  params.set("page", String(overrides.page ?? logsState.page));
+  params.set("since", logsState.since);
+  if (logsState.level) params.set("level", logsState.level);
+  if (logsState.source) params.set("source", logsState.source);
+  const search = logsState.search.trim();
+  if (search) params.set("search", search);
+  return params;
+}
+
 async function refreshLogs() {
   if (logsBusy) {
     logsQueued = true;
     return;
   }
   logsBusy = true;
+  const requestedPage = logsState.page;
   try {
-    const params = new URLSearchParams();
-    params.set("lines", String(LOGS_PAGE_SIZE));
-    params.set("since", logsState.since);
-    if (logsState.level) params.set("level", logsState.level);
-    if (logsState.source) params.set("source", logsState.source);
-    const search = logsState.search.trim();
-    if (search) params.set("search", search);
-
-    const data = await getJSON(`/api/logs?${params.toString()}`);
+    const data = await getJSON(`/api/logs?${logsQueryParams().toString()}`);
     logsState.error = null;
     logsState.meta = data;
     logsState.entries = Array.isArray(data.entries) ? data.entries : [];
+    // The API clamps a page past the end to the last page; only adopt that
+    // clamp if the user has not already moved to another page meanwhile.
+    if (logsState.page === requestedPage && typeof data.page === "number") {
+      logsState.page = data.page;
+    }
   } catch (error) {
     logsState.error = error.message;
     logsState.meta = null;
@@ -383,14 +412,17 @@ function syncSearchToggle() {
 function initLogsControls() {
   $("logs-source").addEventListener("change", (event) => {
     logsState.source = event.target.value;
+    logsState.page = 1;
     refreshLogs();
   });
   $("logs-level").addEventListener("change", (event) => {
     logsState.level = event.target.value;
+    logsState.page = 1;
     refreshLogs();
   });
   $("logs-since").addEventListener("change", (event) => {
     logsState.since = event.target.value;
+    logsState.page = 1;
     refreshLogs();
   });
 
@@ -399,6 +431,7 @@ function initLogsControls() {
     const value = $("logs-search").value.trim();
     if (value === logsState.search) return;
     logsState.search = value;
+    logsState.page = 1;
     refreshLogs();
   };
 
@@ -431,6 +464,7 @@ function initLogsControls() {
     clearTimeout(searchTimer);
     $("logs-search").value = "";
     logsState.search = "";
+    logsState.page = 1;
     syncSearchToggle();
     refreshLogs();
     $("logs-search").focus();
@@ -440,9 +474,32 @@ function initLogsControls() {
     refreshLogs();
   });
 
-  $("logs-download").addEventListener("click", () => {
-    if (!logsState.entries.length) return;
-    const text = [...logsState.entries].reverse().map(rawLogLine).join("\n") + "\n";
+  $("logs-prev").addEventListener("click", () => {
+    if (logsState.page <= 1) return;
+    logsState.page -= 1;
+    refreshLogs();
+  });
+
+  $("logs-next").addEventListener("click", () => {
+    const totalPages = logsState.meta?.total_pages || 1;
+    if (logsState.page >= totalPages) return;
+    logsState.page += 1;
+    refreshLogs();
+  });
+
+  $("logs-download").addEventListener("click", async () => {
+    let entries = logsState.entries;
+    try {
+      // Export the whole filtered result (up to the API's 1000-line cap),
+      // not just the page currently on screen.
+      const params = logsQueryParams({ lines: 1000, page: 1 });
+      const data = await getJSON(`/api/logs?${params.toString()}`);
+      if (Array.isArray(data.entries)) entries = data.entries;
+    } catch (_) {
+      /* fall back to the entries currently on screen */
+    }
+    if (!entries.length) return;
+    const text = [...entries].reverse().map(rawLogLine).join("\n") + "\n";
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

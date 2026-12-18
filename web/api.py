@@ -163,6 +163,8 @@ class LogsResponse(BaseModel):
     total_matched: int
     returned: int
     truncated: bool
+    page: int
+    total_pages: int
     entries: list[LogEntry]
 
 
@@ -537,13 +539,16 @@ def latest() -> LatestResponse:
 )
 def logs(
     lines: int = Query(200, ge=1, le=1000),
+    page: int = Query(1, ge=1),
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None,
     source: Literal["monitor"] | None = None,
     search: str | None = Query(None, max_length=200),
     since: Literal["1h", "24h", "7d", "all"] = "24h",
 ) -> LogsResponse:
-    """Tail of the monitor log file, newest entries first.
+    """Tail of the monitor log file, newest entries first, paginated.
 
+    ``lines`` is the page size and ``page`` is 1-based. A page past the end is
+    clamped to the last page and the effective page is returned in ``page``.
     A missing log file is not an error: exists=false with no entries lets the
     dashboard show a friendly empty state.
     """
@@ -557,6 +562,8 @@ def logs(
             total_matched=0,
             returned=0,
             truncated=False,
+            page=1,
+            total_pages=1,
             entries=[],
         )
     if not path.is_file():
@@ -569,7 +576,11 @@ def logs(
     matched = _filter_log_entries(
         parsed, level=level, source=source, search=search, since=since
     )
-    selected = matched[:lines]
+    total_matched = len(matched)
+    total_pages = max(1, -(-total_matched // lines))
+    page = min(page, total_pages)
+    start = (page - 1) * lines
+    selected = matched[start:start + lines]
     entries = [
         LogEntry(
             timestamp=entry["dt"].isoformat(timespec="milliseconds"),
@@ -583,8 +594,10 @@ def logs(
         log_path=str(path),
         exists=True,
         generated_at=now,
-        total_matched=len(matched),
+        total_matched=total_matched,
         returned=len(entries),
-        truncated=tail_cut or len(matched) > len(entries),
+        truncated=tail_cut or total_matched > len(entries),
+        page=page,
+        total_pages=total_pages,
         entries=entries,
     )

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CPU Monitor</title>
-  <link rel="stylesheet" href="/static/style.css?v=2">
-  <script src="/static/app.js?v=2" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=3">
+  <script src="/static/app.js?v=3" defer></script>
 </head>
 <body>
   <div class="layout">
@@ -138,6 +138,14 @@
                 </thead>
                 <tbody id="logs-tbody"></tbody>
               </table>
+            </div>
+            <div id="logs-pagination" class="logs-pagination hidden" aria-label="Log pagination">
+              <span id="logs-range" class="logs-range">—</span>
+              <div class="pager">
+                <button id="logs-prev" class="pager-btn" type="button" aria-label="Previous page">Previous</button>
+                <span id="logs-page-info" class="logs-page-info">Page 1 of 1</span>
+                <button id="logs-next" class="pager-btn" type="button" aria-label="Next page">Next</button>
+              </div>
             </div>
           </section>
         </div>
