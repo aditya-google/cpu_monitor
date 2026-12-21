@@ -19,6 +19,9 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
+  /* Keep the arrow cursor over non-interactive text in every module;
+     interactive controls below explicitly set cursor: pointer/not-allowed. */
+  cursor: default;
 }
 
 .layout {
@@ -300,6 +303,7 @@ h1 { font-size: 1.45rem; margin: 0; }
 
 .kv a {
   color: #1f5fbf;
+  cursor: pointer;
 }
 
 .footer {
@@ -409,6 +413,7 @@ h1 { font-size: 1.45rem; margin: 0; }
 .search-row input {
   flex: 1;
   min-width: 0;
+  cursor: default;
 }
 
 .text-btn {
