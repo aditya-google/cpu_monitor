@@ -4,8 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CPU Monitor</title>
-  <link rel="stylesheet" href="/static/style.css?v=4">
-  <script src="/static/app.js?v=4" defer></script>
+  <link rel="stylesheet" href="/static/vendor/uplot.min.css">
+  <link rel="stylesheet" href="/static/style.css?v=5">
+  <script src="/static/vendor/uplot.iife.min.js" defer></script>
+  <script src="/static/app.js?v=5" defer></script>
 </head>
 <body>
   <div class="layout">
@@ -77,6 +79,23 @@
             <p class="detail" id="uptime-detail">—</p>
           </section>
         </div>
+
+        <section class="card cpu-chart-card" aria-labelledby="cpu-chart-title">
+          <div class="chart-head">
+            <div>
+              <h2 id="cpu-chart-title">CPU Usage</h2>
+              <p class="detail chart-subtitle" id="cpu-chart-meta">Loading CPU history…</p>
+            </div>
+            <div class="range-tabs" role="group" aria-label="CPU history range">
+              <button class="range-tab active" type="button" data-range="1h" aria-pressed="true">1hr</button>
+              <button class="range-tab" type="button" data-range="3h" aria-pressed="false">3hr</button>
+              <button class="range-tab" type="button" data-range="5h" aria-pressed="false">5hr</button>
+            </div>
+          </div>
+          <p id="cpu-chart-error" class="chart-error hidden" role="alert"></p>
+          <div id="cpu-chart" class="cpu-chart hidden" role="img" aria-label="CPU usage over the selected time range"></div>
+          <p id="cpu-chart-empty" class="detail hidden">No CPU samples in this range.</p>
+        </section>
       </main>
 
       <section id="view-logs" class="view hidden" aria-label="Logs">

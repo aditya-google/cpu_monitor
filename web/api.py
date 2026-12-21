@@ -11,6 +11,7 @@ Endpoints (also documented at /docs):
     GET /api/health   database status + sample freshness (stale detection)
     GET /api/host     hostname, boot time, live uptime
     GET /api/latest   latest CPU, memory, swap and disk snapshot
+    GET /api/cpu      bucketed CPU usage history for charts (1h / 3h / 5h)
     GET /api/logs     parsed tail of the monitor log file (read-only)
 
 The API never writes to the database: connections are opened with mode=rw
@@ -61,6 +62,14 @@ LOG_SINCE_SECONDS: dict[str, int | None] = {
     "all": None,
 }
 
+# CPU history: range -> (window seconds, aggregation bucket seconds). Buckets
+# keep chart payloads small while min/max preserve spike information.
+CPU_RANGES: dict[str, tuple[int, int]] = {
+    "1h": (60 * 60, 30),
+    "3h": (3 * 60 * 60, 60),
+    "5h": (5 * 60 * 60, 120),
+}
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 logger = logging.getLogger("cpu_monitor.api")
@@ -68,7 +77,7 @@ logger = logging.getLogger("cpu_monitor.api")
 app = FastAPI(
     title="CPU Monitor API",
     description="Read-only API for the CPU / memory / disk monitor database.",
-    version="0.4.0",
+    version="0.5.0",
 )
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -149,6 +158,24 @@ class SummaryResponse(BaseModel):
     health: HealthResponse
     host: HostResponse | None = None
     latest: LatestResponse | None = None
+
+
+class CpuHistoryPoint(BaseModel):
+    timestamp: str
+    cpu_usage: float
+    min_usage: float
+    max_usage: float
+    samples: int
+
+
+class CpuHistoryResponse(BaseModel):
+    range: str
+    start: str
+    end: str
+    bucket_seconds: int
+    points: list[CpuHistoryPoint]
+    point_count: int
+    samples_read: int
 
 
 class LogEntry(BaseModel):
@@ -369,6 +396,66 @@ def _fetch_snapshot(connection: sqlite3.Connection) -> LatestResponse | None:
     )
 
 
+def _fetch_cpu_history(
+    connection: sqlite3.Connection, range_key: str
+) -> CpuHistoryResponse:
+    """Bucketed CPU usage series, oldest bucket first, for the chart endpoint."""
+    window_seconds, bucket_seconds = CPU_RANGES[range_key]
+    end_dt = datetime.now(timezone.utc)
+    start_dt = end_dt - timedelta(seconds=window_seconds)
+    cutoff = start_dt.isoformat(timespec="milliseconds")
+    rows = connection.execute(
+        """
+        SELECT timestamp, cpu_usage
+        FROM cpu_metrics
+        WHERE timestamp >= ?
+        ORDER BY timestamp ASC
+        """,
+        (cutoff,),
+    ).fetchall()
+
+    buckets: dict[int, dict[str, float | int]] = {}
+    for row in rows:
+        moment = datetime.fromisoformat(row["timestamp"])
+        epoch = int(moment.timestamp())
+        bucket_start = epoch - (epoch % bucket_seconds)
+        bucket = buckets.setdefault(
+            bucket_start,
+            {"total": 0.0, "min": float("inf"), "max": float("-inf"), "samples": 0},
+        )
+        usage = float(row["cpu_usage"])
+        bucket["total"] += usage
+        bucket["min"] = min(bucket["min"], usage)
+        bucket["max"] = max(bucket["max"], usage)
+        bucket["samples"] += 1
+
+    points: list[CpuHistoryPoint] = []
+    for bucket_start in sorted(buckets):
+        bucket = buckets[bucket_start]
+        samples = int(bucket["samples"])
+        points.append(
+            CpuHistoryPoint(
+                timestamp=datetime.fromtimestamp(
+                    bucket_start, tz=timezone.utc
+                ).isoformat(timespec="milliseconds"),
+                cpu_usage=round(float(bucket["total"]) / samples, 1),
+                min_usage=round(float(bucket["min"]), 1),
+                max_usage=round(float(bucket["max"]), 1),
+                samples=samples,
+            )
+        )
+
+    return CpuHistoryResponse(
+        range=range_key,
+        start=start_dt.isoformat(timespec="milliseconds"),
+        end=end_dt.isoformat(timespec="milliseconds"),
+        bucket_seconds=bucket_seconds,
+        points=points,
+        point_count=len(points),
+        samples_read=len(rows),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Log file reading
 # ---------------------------------------------------------------------------
@@ -488,7 +575,8 @@ def api_info() -> dict:
         "docs": "/docs",
         "dashboard": "/",
         "endpoints": [
-            "/api/summary", "/api/health", "/api/host", "/api/latest", "/api/logs"
+            "/api/summary", "/api/health", "/api/host", "/api/latest",
+            "/api/cpu", "/api/logs",
         ],
     }
 
@@ -570,6 +658,20 @@ def latest() -> LatestResponse:
     if snapshot is None:
         raise HTTPException(status_code=404, detail="no samples recorded yet")
     return snapshot
+
+
+@app.get("/api/cpu", response_model=CpuHistoryResponse, tags=["metrics"])
+def cpu_history(range: Literal["1h", "3h", "5h"] = "1h") -> CpuHistoryResponse:
+    """CPU usage history for charts, aggregated into fixed time buckets.
+
+    An empty range or database returns 200 with points=[] so the dashboard can
+    show a meaningful "no samples" state instead of an error.
+    """
+    try:
+        with _db() as connection:
+            return _fetch_cpu_history(connection, range)
+    except DatabaseUnavailable as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
 
 
 @app.get(

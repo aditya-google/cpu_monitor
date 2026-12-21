@@ -32,6 +32,24 @@ const logsState = {
   error: null,
 };
 
+const CPU_RANGE_LABELS = {
+  "1h": "last 1 hour",
+  "3h": "last 3 hours",
+  "5h": "last 5 hours",
+};
+
+const cpuChartState = {
+  range: "1h",
+  data: null,
+  chart: null,
+  renderedRange: null,
+  bucketInfo: [],
+  busy: false,
+  queued: false,
+  started: false,
+  error: null,
+};
+
 // -- Formatting helpers ----------------------------------------------------
 
 function fmtBytes(bytes) {
@@ -160,6 +178,8 @@ function activateTab(name) {
   }
   setText("page-title", TABS[name].title);
   if (name === "logs") refreshLogs();
+  // pollLoop performs the initial chart fetch; refresh on later visits.
+  if (name === "monitor" && cpuChartState.started) refreshCpuChart();
 }
 
 // -- Rendering -------------------------------------------------------------
@@ -512,6 +532,233 @@ function initLogsControls() {
   });
 }
 
+// -- CPU history chart ------------------------------------------------------
+
+function fmtChartTime(epochSeconds) {
+  const date = new Date(epochSeconds * 1000);
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function fmtChartDateTime(epochSeconds) {
+  const date = new Date(epochSeconds * 1000);
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()} ` +
+    `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+function buildCpuSeries(payload) {
+  const bucketSeconds = payload.bucket_seconds;
+  const startEpoch = Math.floor(Date.parse(payload.start) / 1000);
+  const endEpoch = Math.floor(Date.parse(payload.end) / 1000);
+  const firstBucket = startEpoch - (startEpoch % bucketSeconds);
+  const lastBucket = endEpoch - (endEpoch % bucketSeconds);
+
+  const byBucket = new Map();
+  for (const point of payload.points) {
+    const epoch = Math.floor(Date.parse(point.timestamp) / 1000);
+    byBucket.set(epoch - (epoch % bucketSeconds), point);
+  }
+
+  const xs = [];
+  const ys = [];
+  const info = [];
+  for (let bucket = firstBucket; bucket <= lastBucket; bucket += bucketSeconds) {
+    const point = byBucket.get(bucket);
+    xs.push(bucket);
+    ys.push(point ? point.cpu_usage : null); // null keeps monitor gaps as gaps
+    info.push(point || null);
+  }
+  return { xs, ys, info };
+}
+
+function createCpuChart(container, data) {
+  container.replaceChildren();
+  const tooltip = document.createElement("div");
+  tooltip.className = "cpu-tooltip hidden";
+  container.append(tooltip);
+
+  const options = {
+    width: Math.max(320, container.clientWidth || 320),
+    height: 280,
+    legend: { show: false },
+    cursor: { show: true },
+    scales: {
+      x: { time: true },
+      y: { range: [0, 100] },
+    },
+    axes: [
+      {
+        stroke: "#66788a",
+        grid: { stroke: "#eef2f6", width: 1 },
+        ticks: { stroke: "#d9e2ec", size: 6 },
+        font: "12px system-ui, sans-serif",
+        values: (_self, ticks) => ticks.map((ts) => fmtChartTime(ts)),
+      },
+      {
+        stroke: "#66788a",
+        grid: { stroke: "#eef2f6", width: 1 },
+        ticks: { stroke: "#d9e2ec", size: 6 },
+        font: "12px system-ui, sans-serif",
+        size: 48,
+        values: (_self, ticks) => ticks.map((value) => `${value}%`),
+      },
+    ],
+    series: [
+      {},
+      {
+        label: "CPU usage",
+        stroke: "#1f5fbf",
+        width: 2,
+        fill: "rgba(31, 95, 191, 0.08)",
+        spanGaps: false,
+        points: { show: false },
+      },
+    ],
+    hooks: {
+      setCursor: [
+        (u) => {
+          const idx = u.cursor.idx;
+          if (idx === null || idx === undefined) {
+            tooltip.classList.add("hidden");
+            return;
+          }
+          const timestamp = u.data[0][idx];
+          const value = u.data[1][idx];
+          if (timestamp === undefined) {
+            tooltip.classList.add("hidden");
+            return;
+          }
+          const info = cpuChartState.bucketInfo[idx] || null;
+          tooltip.replaceChildren();
+
+          const title = document.createElement("strong");
+          title.textContent = fmtChartDateTime(timestamp);
+          const usage = document.createElement("span");
+          usage.textContent = `CPU ${value === null || value === undefined ? "no samples" : `${Number(value).toFixed(1)}%`}`;
+          tooltip.append(title, usage);
+
+          const detail = document.createElement("span");
+          detail.className = "cpu-tooltip-detail";
+          detail.textContent = info
+            ? `min ${Number(info.min_usage).toFixed(1)}% · max ${Number(info.max_usage).toFixed(1)}% · ${info.samples} samples`
+            : "no samples in this bucket";
+          tooltip.append(detail);
+          tooltip.classList.remove("hidden");
+
+          const width = container.clientWidth;
+          const left = Math.max(80, Math.min(width - 80, u.cursor.left));
+          tooltip.style.left = `${left}px`;
+          tooltip.style.top = `${Math.max(40, u.cursor.top)}px`;
+        },
+      ],
+    },
+  };
+  return new uPlot(options, data, container);
+}
+
+function renderCpuChart() {
+  const container = $("cpu-chart");
+  const empty = $("cpu-chart-empty");
+  const errorEl = $("cpu-chart-error");
+  const payload = cpuChartState.data;
+
+  if (cpuChartState.error) {
+    errorEl.textContent = cpuChartState.error;
+    errorEl.classList.remove("hidden");
+  } else {
+    errorEl.textContent = "";
+    errorEl.classList.add("hidden");
+  }
+
+  if (!payload) {
+    if (cpuChartState.chart) {
+      cpuChartState.chart.destroy();
+      cpuChartState.chart = null;
+      cpuChartState.renderedRange = null;
+    }
+    container.classList.add("hidden");
+    empty.classList.add("hidden");
+    setText("cpu-chart-meta", cpuChartState.error ? "CPU history unavailable" : "Loading CPU history…");
+    return;
+  }
+
+  const points = Array.isArray(payload.points) ? payload.points : [];
+  const rangeLabel = CPU_RANGE_LABELS[payload.range] || payload.range;
+  setText(
+    "cpu-chart-meta",
+    `${rangeLabel} · ${payload.samples_read} samples · ${points.length} points`
+  );
+
+  if (points.length === 0) {
+    if (cpuChartState.chart) {
+      cpuChartState.chart.destroy();
+      cpuChartState.chart = null;
+      cpuChartState.renderedRange = null;
+    }
+    container.classList.add("hidden");
+    empty.textContent = `No CPU samples in the ${rangeLabel}.`;
+    empty.classList.remove("hidden");
+    return;
+  }
+
+  empty.classList.add("hidden");
+  container.classList.remove("hidden");
+
+  const series = buildCpuSeries(payload);
+  cpuChartState.bucketInfo = series.info;
+  if (!cpuChartState.chart || cpuChartState.renderedRange !== payload.range) {
+    if (cpuChartState.chart) cpuChartState.chart.destroy();
+    cpuChartState.chart = createCpuChart(container, [series.xs, series.ys]);
+    cpuChartState.renderedRange = payload.range;
+  } else {
+    cpuChartState.chart.setData([series.xs, series.ys]);
+  }
+}
+
+async function refreshCpuChart() {
+  if (cpuChartState.busy) {
+    cpuChartState.queued = true;
+    return;
+  }
+  cpuChartState.busy = true;
+  cpuChartState.started = true;
+  try {
+    const data = await getJSON(`/api/cpu?range=${cpuChartState.range}`);
+    cpuChartState.error = null;
+    cpuChartState.data = data;
+  } catch (error) {
+    cpuChartState.error = error.message;
+  } finally {
+    renderCpuChart();
+    cpuChartState.busy = false;
+    if (cpuChartState.queued) {
+      cpuChartState.queued = false;
+      refreshCpuChart();
+    }
+  }
+}
+
+function initCpuChartControls() {
+  for (const button of document.querySelectorAll(".range-tab[data-range]")) {
+    button.addEventListener("click", () => {
+      const range = button.dataset.range;
+      if (!(range in CPU_RANGE_LABELS)) return;
+      cpuChartState.range = range;
+      for (const other of document.querySelectorAll(".range-tab[data-range]")) {
+        const active = other === button;
+        other.classList.toggle("active", active);
+        other.setAttribute("aria-pressed", String(active));
+      }
+      refreshCpuChart();
+    });
+  }
+
+  window.addEventListener("resize", () => {
+    if (!cpuChartState.chart) return;
+    const width = $("cpu-chart").clientWidth;
+    if (width > 0) cpuChartState.chart.setSize({ width, height: 280 });
+  });
+}
+
 // -- Data refresh ----------------------------------------------------------
 
 async function refresh() {
@@ -558,6 +805,7 @@ async function refresh() {
 async function pollLoop() {
   if (!document.hidden) {
     await refresh();
+    if (activeTab === "monitor") await refreshCpuChart();
     if (activeTab === "logs") await refreshLogs();
   }
   setTimeout(pollLoop, POLL_MS);
@@ -575,6 +823,7 @@ for (const button of document.querySelectorAll(".nav-item[data-tab]")) {
 }
 window.addEventListener("hashchange", () => activateTab(location.hash.slice(1)));
 initLogsControls();
+initCpuChartControls();
 activateTab(location.hash.slice(1) || "monitor");
 
 renderSettings(null);
@@ -582,6 +831,7 @@ pollLoop();
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     refresh();
+    if (activeTab === "monitor") refreshCpuChart();
     if (activeTab === "logs") refreshLogs();
   }
 });
