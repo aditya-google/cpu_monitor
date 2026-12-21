@@ -32,23 +32,68 @@ const logsState = {
   error: null,
 };
 
-const CPU_RANGE_LABELS = {
+const CHART_RANGE_LABELS = {
   "1h": "last 1 hour",
   "3h": "last 3 hours",
   "5h": "last 5 hours",
 };
 
-const cpuChartState = {
-  range: "1h",
-  data: null,
-  chart: null,
-  renderedRange: null,
-  bucketInfo: [],
-  busy: false,
-  queued: false,
-  started: false,
-  error: null,
+function newChartState() {
+  return {
+    range: "1h",
+    data: null,
+    chart: null,
+    renderedRange: null,
+    bucketInfo: [],
+    busy: false,
+    queued: false,
+    started: false,
+    error: null,
+  };
+}
+
+const cpuChartState = newChartState();
+const memoryChartState = newChartState();
+
+const CPU_CHART = {
+  key: "cpu",
+  endpoint: "/api/cpu",
+  cardId: "cpu-chart-card",
+  chartId: "cpu-chart",
+  emptyId: "cpu-chart-empty",
+  errorId: "cpu-chart-error",
+  metaId: "cpu-chart-meta",
+  noun: "CPU",
+  seriesLabel: "CPU usage",
+  valueField: "cpu_usage",
+  valuePrefix: "CPU",
+  loadingText: "Loading CPU history…",
+  unavailableText: "CPU history unavailable",
+  stroke: "#1f5fbf",
+  fill: "rgba(31, 95, 191, 0.08)",
+  state: cpuChartState,
 };
+
+const MEMORY_CHART = {
+  key: "memory",
+  endpoint: "/api/memory",
+  cardId: "memory-chart-card",
+  chartId: "memory-chart",
+  emptyId: "memory-chart-empty",
+  errorId: "memory-chart-error",
+  metaId: "memory-chart-meta",
+  noun: "RAM",
+  seriesLabel: "RAM usage",
+  valueField: "memory_usage",
+  valuePrefix: "RAM",
+  loadingText: "Loading RAM history…",
+  unavailableText: "RAM history unavailable",
+  stroke: "#0e7490",
+  fill: "rgba(14, 116, 144, 0.08)",
+  state: memoryChartState,
+};
+
+const CHART_CONFIGS = [CPU_CHART, MEMORY_CHART];
 
 // -- Formatting helpers ----------------------------------------------------
 
@@ -178,8 +223,11 @@ function activateTab(name) {
   }
   setText("page-title", TABS[name].title);
   if (name === "logs") refreshLogs();
-  // pollLoop performs the initial chart fetch; refresh on later visits.
-  if (name === "monitor" && cpuChartState.started) refreshCpuChart();
+  // pollLoop performs the initial chart fetches; refresh on later visits.
+  if (name === "monitor") {
+    if (cpuChartState.started) refreshCpuChart();
+    if (memoryChartState.started) refreshMemoryChart();
+  }
 }
 
 // -- Rendering -------------------------------------------------------------
@@ -532,7 +580,7 @@ function initLogsControls() {
   });
 }
 
-// -- CPU history chart ------------------------------------------------------
+// -- CPU / RAM history charts -----------------------------------------------
 
 function fmtChartTime(epochSeconds) {
   const date = new Date(epochSeconds * 1000);
@@ -545,7 +593,7 @@ function fmtChartDateTime(epochSeconds) {
     `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
-function buildCpuSeries(payload) {
+function buildHistorySeries(payload, valueField) {
   const bucketSeconds = payload.bucket_seconds;
   const startEpoch = Math.floor(Date.parse(payload.start) / 1000);
   const endEpoch = Math.floor(Date.parse(payload.end) / 1000);
@@ -564,13 +612,13 @@ function buildCpuSeries(payload) {
   for (let bucket = firstBucket; bucket <= lastBucket; bucket += bucketSeconds) {
     const point = byBucket.get(bucket);
     xs.push(bucket);
-    ys.push(point ? point.cpu_usage : null); // null keeps monitor gaps as gaps
+    ys.push(point ? point[valueField] : null); // null keeps monitor gaps as gaps
     info.push(point || null);
   }
   return { xs, ys, info };
 }
 
-function createCpuChart(container, data) {
+function createHistoryChart(config, container, data) {
   container.replaceChildren();
   const tooltip = document.createElement("div");
   tooltip.className = "cpu-tooltip hidden";
@@ -605,10 +653,10 @@ function createCpuChart(container, data) {
     series: [
       {},
       {
-        label: "CPU usage",
-        stroke: "#1f5fbf",
+        label: config.seriesLabel,
+        stroke: config.stroke,
         width: 2,
-        fill: "rgba(31, 95, 191, 0.08)",
+        fill: config.fill,
         spanGaps: false,
         points: { show: false },
       },
@@ -627,13 +675,13 @@ function createCpuChart(container, data) {
             tooltip.classList.add("hidden");
             return;
           }
-          const info = cpuChartState.bucketInfo[idx] || null;
+          const info = config.state.bucketInfo[idx] || null;
           tooltip.replaceChildren();
 
           const title = document.createElement("strong");
           title.textContent = fmtChartDateTime(timestamp);
           const usage = document.createElement("span");
-          usage.textContent = `CPU ${value === null || value === undefined ? "no samples" : `${Number(value).toFixed(1)}%`}`;
+          usage.textContent = `${config.valuePrefix} ${value === null || value === undefined ? "no samples" : `${Number(value).toFixed(1)}%`}`;
           tooltip.append(title, usage);
 
           const detail = document.createElement("span");
@@ -655,14 +703,15 @@ function createCpuChart(container, data) {
   return new uPlot(options, data, container);
 }
 
-function renderCpuChart() {
-  const container = $("cpu-chart");
-  const empty = $("cpu-chart-empty");
-  const errorEl = $("cpu-chart-error");
-  const payload = cpuChartState.data;
+function renderHistoryChart(config) {
+  const state = config.state;
+  const container = $(config.chartId);
+  const empty = $(config.emptyId);
+  const errorEl = $(config.errorId);
+  const payload = state.data;
 
-  if (cpuChartState.error) {
-    errorEl.textContent = cpuChartState.error;
+  if (state.error) {
+    errorEl.textContent = state.error;
     errorEl.classList.remove("hidden");
   } else {
     errorEl.textContent = "";
@@ -670,32 +719,32 @@ function renderCpuChart() {
   }
 
   if (!payload) {
-    if (cpuChartState.chart) {
-      cpuChartState.chart.destroy();
-      cpuChartState.chart = null;
-      cpuChartState.renderedRange = null;
+    if (state.chart) {
+      state.chart.destroy();
+      state.chart = null;
+      state.renderedRange = null;
     }
     container.classList.add("hidden");
     empty.classList.add("hidden");
-    setText("cpu-chart-meta", cpuChartState.error ? "CPU history unavailable" : "Loading CPU history…");
+    setText(config.metaId, state.error ? config.unavailableText : config.loadingText);
     return;
   }
 
   const points = Array.isArray(payload.points) ? payload.points : [];
-  const rangeLabel = CPU_RANGE_LABELS[payload.range] || payload.range;
+  const rangeLabel = CHART_RANGE_LABELS[payload.range] || payload.range;
   setText(
-    "cpu-chart-meta",
+    config.metaId,
     `${rangeLabel} · ${payload.samples_read} samples · ${points.length} points`
   );
 
   if (points.length === 0) {
-    if (cpuChartState.chart) {
-      cpuChartState.chart.destroy();
-      cpuChartState.chart = null;
-      cpuChartState.renderedRange = null;
+    if (state.chart) {
+      state.chart.destroy();
+      state.chart = null;
+      state.renderedRange = null;
     }
     container.classList.add("hidden");
-    empty.textContent = `No CPU samples in the ${rangeLabel}.`;
+    empty.textContent = `No ${config.noun} samples in the ${rangeLabel}.`;
     empty.classList.remove("hidden");
     return;
   }
@@ -703,59 +752,75 @@ function renderCpuChart() {
   empty.classList.add("hidden");
   container.classList.remove("hidden");
 
-  const series = buildCpuSeries(payload);
-  cpuChartState.bucketInfo = series.info;
-  if (!cpuChartState.chart || cpuChartState.renderedRange !== payload.range) {
-    if (cpuChartState.chart) cpuChartState.chart.destroy();
-    cpuChartState.chart = createCpuChart(container, [series.xs, series.ys]);
-    cpuChartState.renderedRange = payload.range;
+  const series = buildHistorySeries(payload, config.valueField);
+  state.bucketInfo = series.info;
+  if (!state.chart || state.renderedRange !== payload.range) {
+    if (state.chart) state.chart.destroy();
+    state.chart = createHistoryChart(config, container, [series.xs, series.ys]);
+    state.renderedRange = payload.range;
   } else {
-    cpuChartState.chart.setData([series.xs, series.ys]);
+    state.chart.setData([series.xs, series.ys]);
   }
 }
 
-async function refreshCpuChart() {
-  if (cpuChartState.busy) {
-    cpuChartState.queued = true;
+async function refreshHistoryChart(config) {
+  const state = config.state;
+  if (state.busy) {
+    state.queued = true;
     return;
   }
-  cpuChartState.busy = true;
-  cpuChartState.started = true;
+  state.busy = true;
+  state.started = true;
   try {
-    const data = await getJSON(`/api/cpu?range=${cpuChartState.range}`);
-    cpuChartState.error = null;
-    cpuChartState.data = data;
+    const data = await getJSON(`${config.endpoint}?range=${state.range}`);
+    state.error = null;
+    state.data = data;
   } catch (error) {
-    cpuChartState.error = error.message;
+    state.error = error.message;
   } finally {
-    renderCpuChart();
-    cpuChartState.busy = false;
-    if (cpuChartState.queued) {
-      cpuChartState.queued = false;
-      refreshCpuChart();
+    renderHistoryChart(config);
+    state.busy = false;
+    if (state.queued) {
+      state.queued = false;
+      refreshHistoryChart(config);
     }
   }
 }
 
-function initCpuChartControls() {
-  for (const button of document.querySelectorAll(".range-tab[data-range]")) {
-    button.addEventListener("click", () => {
-      const range = button.dataset.range;
-      if (!(range in CPU_RANGE_LABELS)) return;
-      cpuChartState.range = range;
-      for (const other of document.querySelectorAll(".range-tab[data-range]")) {
-        const active = other === button;
-        other.classList.toggle("active", active);
-        other.setAttribute("aria-pressed", String(active));
-      }
-      refreshCpuChart();
-    });
+async function refreshCpuChart() {
+  return refreshHistoryChart(CPU_CHART);
+}
+
+async function refreshMemoryChart() {
+  return refreshHistoryChart(MEMORY_CHART);
+}
+
+function initHistoryChartControls() {
+  for (const config of CHART_CONFIGS) {
+    const state = config.state;
+    const buttons = document.querySelectorAll(`#${config.cardId} .range-tab[data-range]`);
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        const range = button.dataset.range;
+        if (!(range in CHART_RANGE_LABELS)) return;
+        state.range = range;
+        for (const other of buttons) {
+          const active = other === button;
+          other.classList.toggle("active", active);
+          other.setAttribute("aria-pressed", String(active));
+        }
+        refreshHistoryChart(config);
+      });
+    }
   }
 
   window.addEventListener("resize", () => {
-    if (!cpuChartState.chart) return;
-    const width = $("cpu-chart").clientWidth;
-    if (width > 0) cpuChartState.chart.setSize({ width, height: 280 });
+    for (const config of CHART_CONFIGS) {
+      const state = config.state;
+      if (!state.chart) continue;
+      const width = $(config.chartId).clientWidth;
+      if (width > 0) state.chart.setSize({ width, height: 280 });
+    }
   });
 }
 
@@ -805,7 +870,10 @@ async function refresh() {
 async function pollLoop() {
   if (!document.hidden) {
     await refresh();
-    if (activeTab === "monitor") await refreshCpuChart();
+    if (activeTab === "monitor") {
+      await refreshCpuChart();
+      await refreshMemoryChart();
+    }
     if (activeTab === "logs") await refreshLogs();
   }
   setTimeout(pollLoop, POLL_MS);
@@ -823,7 +891,7 @@ for (const button of document.querySelectorAll(".nav-item[data-tab]")) {
 }
 window.addEventListener("hashchange", () => activateTab(location.hash.slice(1)));
 initLogsControls();
-initCpuChartControls();
+initHistoryChartControls();
 activateTab(location.hash.slice(1) || "monitor");
 
 renderSettings(null);
@@ -831,7 +899,10 @@ pollLoop();
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     refresh();
-    if (activeTab === "monitor") refreshCpuChart();
+    if (activeTab === "monitor") {
+      refreshCpuChart();
+      refreshMemoryChart();
+    }
     if (activeTab === "logs") refreshLogs();
   }
 });

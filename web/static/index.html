@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CPU Monitor</title>
   <link rel="stylesheet" href="/static/vendor/uplot.min.css">
-  <link rel="stylesheet" href="/static/style.css?v=5">
+  <link rel="stylesheet" href="/static/style.css?v=6">
   <script src="/static/vendor/uplot.iife.min.js" defer></script>
-  <script src="/static/app.js?v=5" defer></script>
+  <script src="/static/app.js?v=6" defer></script>
 </head>
 <body>
   <div class="layout">
@@ -80,7 +80,7 @@
           </section>
         </div>
 
-        <section class="card cpu-chart-card" aria-labelledby="cpu-chart-title">
+        <section class="card cpu-chart-card" id="cpu-chart-card" aria-labelledby="cpu-chart-title">
           <div class="chart-head">
             <div>
               <h2 id="cpu-chart-title">CPU Usage</h2>
@@ -93,8 +93,25 @@
             </div>
           </div>
           <p id="cpu-chart-error" class="chart-error hidden" role="alert"></p>
-          <div id="cpu-chart" class="cpu-chart hidden" role="img" aria-label="CPU usage over the selected time range"></div>
+          <div id="cpu-chart" class="history-chart hidden" role="img" aria-label="CPU usage over the selected time range"></div>
           <p id="cpu-chart-empty" class="detail hidden">No CPU samples in this range.</p>
+        </section>
+
+        <section class="card memory-chart-card" id="memory-chart-card" aria-labelledby="memory-chart-title">
+          <div class="chart-head">
+            <div>
+              <h2 id="memory-chart-title">RAM Usage</h2>
+              <p class="detail chart-subtitle" id="memory-chart-meta">Loading RAM history…</p>
+            </div>
+            <div class="range-tabs" role="group" aria-label="RAM history range">
+              <button class="range-tab active" type="button" data-range="1h" aria-pressed="true">1hr</button>
+              <button class="range-tab" type="button" data-range="3h" aria-pressed="false">3hr</button>
+              <button class="range-tab" type="button" data-range="5h" aria-pressed="false">5hr</button>
+            </div>
+          </div>
+          <p id="memory-chart-error" class="chart-error hidden" role="alert"></p>
+          <div id="memory-chart" class="history-chart hidden" role="img" aria-label="RAM usage over the selected time range"></div>
+          <p id="memory-chart-empty" class="detail hidden">No RAM samples in this range.</p>
         </section>
       </main>
 

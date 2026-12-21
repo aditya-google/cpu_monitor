@@ -573,9 +573,10 @@ h1 { font-size: 1.45rem; margin: 0; }
   white-space: nowrap;
 }
 
-/* -- CPU history chart ---------------------------------------------------- */
+/* -- CPU / RAM history charts --------------------------------------------- */
 
-.cpu-chart-card {
+.cpu-chart-card,
+.memory-chart-card {
   max-width: 1100px;
   margin: 14px auto 0;
 }
@@ -628,16 +629,16 @@ h1 { font-size: 1.45rem; margin: 0; }
   outline-offset: 1px;
 }
 
-.cpu-chart {
+.history-chart {
   position: relative;
   width: 100%;
   height: 280px;
   margin-top: 12px;
 }
 
-.cpu-chart.hidden { display: none; }
+.history-chart.hidden { display: none; }
 
-.cpu-chart .uplot { max-width: 100%; }
+.history-chart .uplot { max-width: 100%; }
 
 .cpu-tooltip {
   position: absolute;

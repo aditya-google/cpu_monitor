@@ -12,6 +12,7 @@ Endpoints (also documented at /docs):
     GET /api/host     hostname, boot time, live uptime
     GET /api/latest   latest CPU, memory, swap and disk snapshot
     GET /api/cpu      bucketed CPU usage history for charts (1h / 3h / 5h)
+    GET /api/memory   bucketed RAM usage history for charts (1h / 3h / 5h)
     GET /api/logs     parsed tail of the monitor log file (read-only)
 
 The API never writes to the database: connections are opened with mode=rw
@@ -62,9 +63,9 @@ LOG_SINCE_SECONDS: dict[str, int | None] = {
     "all": None,
 }
 
-# CPU history: range -> (window seconds, aggregation bucket seconds). Buckets
-# keep chart payloads small while min/max preserve spike information.
-CPU_RANGES: dict[str, tuple[int, int]] = {
+# Metric history charts: range -> (window seconds, aggregation bucket seconds).
+# Buckets keep chart payloads small while min/max preserve spike information.
+HISTORY_RANGES: dict[str, tuple[int, int]] = {
     "1h": (60 * 60, 30),
     "3h": (3 * 60 * 60, 60),
     "5h": (5 * 60 * 60, 120),
@@ -77,7 +78,7 @@ logger = logging.getLogger("cpu_monitor.api")
 app = FastAPI(
     title="CPU Monitor API",
     description="Read-only API for the CPU / memory / disk monitor database.",
-    version="0.5.0",
+    version="0.6.0",
 )
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -174,6 +175,24 @@ class CpuHistoryResponse(BaseModel):
     end: str
     bucket_seconds: int
     points: list[CpuHistoryPoint]
+    point_count: int
+    samples_read: int
+
+
+class MemoryHistoryPoint(BaseModel):
+    timestamp: str
+    memory_usage: float
+    min_usage: float
+    max_usage: float
+    samples: int
+
+
+class MemoryHistoryResponse(BaseModel):
+    range: str
+    start: str
+    end: str
+    bucket_seconds: int
+    points: list[MemoryHistoryPoint]
     point_count: int
     samples_read: int
 
@@ -396,21 +415,22 @@ def _fetch_snapshot(connection: sqlite3.Connection) -> LatestResponse | None:
     )
 
 
-def _fetch_cpu_history(
-    connection: sqlite3.Connection, range_key: str
-) -> CpuHistoryResponse:
-    """Bucketed CPU usage series, oldest bucket first, for the chart endpoint."""
-    window_seconds, bucket_seconds = CPU_RANGES[range_key]
+def _history_buckets(
+    connection: sqlite3.Connection, table: str, column: str, range_key: str
+) -> tuple[datetime, datetime, int, int, list[tuple[int, float, float, float, int]]]:
+    """Aggregate a metric column into fixed time buckets for the chart endpoints.
+
+    ``table`` and ``column`` are internal constants, never user input.
+    Returns (start_dt, end_dt, bucket_seconds, samples_read, buckets) where
+    each bucket is (bucket_start_epoch, avg, min, max, samples), oldest first.
+    """
+    window_seconds, bucket_seconds = HISTORY_RANGES[range_key]
     end_dt = datetime.now(timezone.utc)
     start_dt = end_dt - timedelta(seconds=window_seconds)
     cutoff = start_dt.isoformat(timespec="milliseconds")
     rows = connection.execute(
-        """
-        SELECT timestamp, cpu_usage
-        FROM cpu_metrics
-        WHERE timestamp >= ?
-        ORDER BY timestamp ASC
-        """,
+        f"SELECT timestamp, {column} FROM {table} "
+        "WHERE timestamp >= ? ORDER BY timestamp ASC",
         (cutoff,),
     ).fetchall()
 
@@ -423,28 +443,47 @@ def _fetch_cpu_history(
             bucket_start,
             {"total": 0.0, "min": float("inf"), "max": float("-inf"), "samples": 0},
         )
-        usage = float(row["cpu_usage"])
-        bucket["total"] += usage
-        bucket["min"] = min(bucket["min"], usage)
-        bucket["max"] = max(bucket["max"], usage)
+        value = float(row[column])
+        bucket["total"] += value
+        bucket["min"] = min(bucket["min"], value)
+        bucket["max"] = max(bucket["max"], value)
         bucket["samples"] += 1
 
-    points: list[CpuHistoryPoint] = []
+    aggregated: list[tuple[int, float, float, float, int]] = []
     for bucket_start in sorted(buckets):
         bucket = buckets[bucket_start]
         samples = int(bucket["samples"])
-        points.append(
-            CpuHistoryPoint(
-                timestamp=datetime.fromtimestamp(
-                    bucket_start, tz=timezone.utc
-                ).isoformat(timespec="milliseconds"),
-                cpu_usage=round(float(bucket["total"]) / samples, 1),
-                min_usage=round(float(bucket["min"]), 1),
-                max_usage=round(float(bucket["max"]), 1),
-                samples=samples,
+        aggregated.append(
+            (
+                bucket_start,
+                round(float(bucket["total"]) / samples, 1),
+                round(float(bucket["min"]), 1),
+                round(float(bucket["max"]), 1),
+                samples,
             )
         )
+    return start_dt, end_dt, bucket_seconds, len(rows), aggregated
 
+
+def _fetch_cpu_history(
+    connection: sqlite3.Connection, range_key: str
+) -> CpuHistoryResponse:
+    """Bucketed CPU usage series, oldest bucket first, for the chart endpoint."""
+    start_dt, end_dt, bucket_seconds, samples_read, buckets = _history_buckets(
+        connection, "cpu_metrics", "cpu_usage", range_key
+    )
+    points = [
+        CpuHistoryPoint(
+            timestamp=datetime.fromtimestamp(
+                bucket_start, tz=timezone.utc
+            ).isoformat(timespec="milliseconds"),
+            cpu_usage=average,
+            min_usage=minimum,
+            max_usage=maximum,
+            samples=samples,
+        )
+        for bucket_start, average, minimum, maximum, samples in buckets
+    ]
     return CpuHistoryResponse(
         range=range_key,
         start=start_dt.isoformat(timespec="milliseconds"),
@@ -452,7 +491,37 @@ def _fetch_cpu_history(
         bucket_seconds=bucket_seconds,
         points=points,
         point_count=len(points),
-        samples_read=len(rows),
+        samples_read=samples_read,
+    )
+
+
+def _fetch_memory_history(
+    connection: sqlite3.Connection, range_key: str
+) -> MemoryHistoryResponse:
+    """Bucketed RAM usage (percent) series, oldest bucket first."""
+    start_dt, end_dt, bucket_seconds, samples_read, buckets = _history_buckets(
+        connection, "memory_metrics", "percent", range_key
+    )
+    points = [
+        MemoryHistoryPoint(
+            timestamp=datetime.fromtimestamp(
+                bucket_start, tz=timezone.utc
+            ).isoformat(timespec="milliseconds"),
+            memory_usage=average,
+            min_usage=minimum,
+            max_usage=maximum,
+            samples=samples,
+        )
+        for bucket_start, average, minimum, maximum, samples in buckets
+    ]
+    return MemoryHistoryResponse(
+        range=range_key,
+        start=start_dt.isoformat(timespec="milliseconds"),
+        end=end_dt.isoformat(timespec="milliseconds"),
+        bucket_seconds=bucket_seconds,
+        points=points,
+        point_count=len(points),
+        samples_read=samples_read,
     )
 
 
@@ -576,7 +645,7 @@ def api_info() -> dict:
         "dashboard": "/",
         "endpoints": [
             "/api/summary", "/api/health", "/api/host", "/api/latest",
-            "/api/cpu", "/api/logs",
+            "/api/cpu", "/api/memory", "/api/logs",
         ],
     }
 
@@ -670,6 +739,20 @@ def cpu_history(range: Literal["1h", "3h", "5h"] = "1h") -> CpuHistoryResponse:
     try:
         with _db() as connection:
             return _fetch_cpu_history(connection, range)
+    except DatabaseUnavailable as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+
+
+@app.get("/api/memory", response_model=MemoryHistoryResponse, tags=["metrics"])
+def memory_history(range: Literal["1h", "3h", "5h"] = "1h") -> MemoryHistoryResponse:
+    """RAM usage history for charts, aggregated into fixed time buckets.
+
+    An empty range or database returns 200 with points=[] so the dashboard can
+    show a meaningful "no samples" state instead of an error.
+    """
+    try:
+        with _db() as connection:
+            return _fetch_memory_history(connection, range)
     except DatabaseUnavailable as exc:
         raise HTTPException(status_code=503, detail="database unavailable") from exc
 
