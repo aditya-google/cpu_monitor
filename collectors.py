@@ -35,11 +35,13 @@ def utc_stamp(*, days_ago: int = 0) -> str:
     moment = datetime.now(timezone.utc) - timedelta(days=days_ago)
     return moment.isoformat(timespec="milliseconds")
 
-def _load_average() -> tuple[float | None, float | None, float | None]:
-    try:
-        return psutil.getloadavg()
-    except (AttributeError, NotImplementedError, OSError):
-        return (None, None, None)
+# CPU load averages are commented out pending a decision on whether to keep
+# them (they were only displayed in the CPU card detail line):
+# def _load_average() -> tuple[float | None, float | None, float | None]:
+#     try:
+#         return psutil.getloadavg()
+#     except (AttributeError, NotImplementedError, OSError):
+#         return (None, None, None)
 
 
 def collect_cpu_metrics(sample_seconds: float = SAMPLE_SECONDS) -> dict:
@@ -47,14 +49,15 @@ def collect_cpu_metrics(sample_seconds: float = SAMPLE_SECONDS) -> dict:
     window, so both numbers describe the same 1 second."""
     per_core = psutil.cpu_percent(interval=sample_seconds, percpu=True)
     cpu_usage = round(sum(per_core) / len(per_core), 1) if per_core else 0.0
-    load_1m, load_5m, load_15m = _load_average()
+    # load_1m, load_5m, load_15m = _load_average()
 
     return {
         "cpu_usage": cpu_usage,
         "per_core": per_core,
-        "load_1m": load_1m,
-        "load_5m": load_5m,
-        "load_15m": load_15m,
+        # Load averages commented out pending decision:
+        # "load_1m": load_1m,
+        # "load_5m": load_5m,
+        # "load_15m": load_15m,
         "cpu_count": psutil.cpu_count(logical=True),
     }
 

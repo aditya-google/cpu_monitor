@@ -78,7 +78,7 @@ logger = logging.getLogger("cpu_monitor.api")
 app = FastAPI(
     title="CPU Monitor API",
     description="Read-only API for the CPU / memory / disk monitor database.",
-    version="0.6.0",
+    version="0.7.0",
 )
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -109,9 +109,10 @@ class HostResponse(BaseModel):
 class CpuSnapshot(BaseModel):
     timestamp: str
     cpu_usage: float
-    load_1m: float | None = None
-    load_5m: float | None = None
-    load_15m: float | None = None
+    # Load averages commented out pending decision:
+    # load_1m: float | None = None
+    # load_5m: float | None = None
+    # load_15m: float | None = None
     cpu_count: int | None = None
 
 
@@ -342,7 +343,9 @@ def _fetch_snapshot(connection: sqlite3.Connection) -> LatestResponse | None:
     """
     cpu_row = connection.execute(
         """
-        SELECT timestamp, cpu_usage, load_1m, load_5m, load_15m, cpu_count
+        SELECT timestamp, cpu_usage, cpu_count
+        -- Load averages commented out pending decision:
+        -- , load_1m, load_5m, load_15m
         FROM cpu_metrics
         ORDER BY timestamp DESC, id DESC
         LIMIT 1

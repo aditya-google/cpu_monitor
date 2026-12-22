@@ -31,9 +31,10 @@ CREATE TABLE IF NOT EXISTS cpu_metrics (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp    TEXT NOT NULL,
     cpu_usage    REAL NOT NULL,
-    load_1m      REAL,
-    load_5m      REAL,
-    load_15m     REAL,
+    -- Load averages commented out pending decision (existing DBs keep the columns):
+    -- load_1m      REAL,
+    -- load_5m      REAL,
+    -- load_15m     REAL,
     cpu_count    INTEGER
 );
 
@@ -167,17 +168,20 @@ def save_tick(
             cursor = connection.execute(
                 """
                 INSERT INTO cpu_metrics (
-                    timestamp, cpu_usage, load_1m, load_5m, load_15m, cpu_count
+                    timestamp, cpu_usage, cpu_count
+                    -- Load averages commented out pending decision:
+                    -- load_1m, load_5m, load_15m
                 )
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?)
                 """,
                 (
                     timestamp,
                     cpu["cpu_usage"],
-                    cpu["load_1m"],
-                    cpu["load_5m"],
-                    cpu["load_15m"],
                     cpu["cpu_count"],
+                    # Load averages commented out pending decision:
+                    # cpu["load_1m"],
+                    # cpu["load_5m"],
+                    # cpu["load_15m"],
                 ),
             )
             sample_id = cursor.lastrowid

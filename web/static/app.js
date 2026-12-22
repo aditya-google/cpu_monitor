@@ -113,9 +113,11 @@ function fmtPercent(value) {
   return value === null || value === undefined ? "—" : `${Number(value).toFixed(1)}%`;
 }
 
-function fmtNumber(value, digits = 2) {
-  return value === null || value === undefined ? "—" : Number(value).toFixed(digits);
-}
+// fmtNumber was only used for the CPU load averages display, commented out
+// pending a decision on whether to keep load averages:
+// function fmtNumber(value, digits = 2) {
+//   return value === null || value === undefined ? "—" : Number(value).toFixed(digits);
+// }
 
 function fmtUptime(totalSeconds) {
   if (totalSeconds === null || totalSeconds === undefined) return "—";
@@ -259,7 +261,9 @@ function renderLatest(latest) {
     setText("cpu-value", fmtPercent(cpu.cpu_usage));
     setText(
       "cpu-detail",
-      `Load ${fmtNumber(cpu.load_1m)} / ${fmtNumber(cpu.load_5m)} / ${fmtNumber(cpu.load_15m)} · ${cpu.cpu_count ?? "—"} CPUs`
+      // Load averages commented out pending a decision on whether to keep them:
+      // `Load ${fmtNumber(cpu.load_1m)} / ${fmtNumber(cpu.load_5m)} / ${fmtNumber(cpu.load_15m)} · ${cpu.cpu_count ?? "—"} CPUs`
+      `${cpu.cpu_count ?? "—"} CPUs`
     );
   } else {
     setText("cpu-value", "—");
