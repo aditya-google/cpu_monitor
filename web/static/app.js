@@ -736,10 +736,7 @@ function renderHistoryChart(config) {
 
   const points = Array.isArray(payload.points) ? payload.points : [];
   const rangeLabel = CHART_RANGE_LABELS[payload.range] || payload.range;
-  setText(
-    config.metaId,
-    `${rangeLabel} · ${payload.samples_read} samples · ${points.length} points`
-  );
+  setText(config.metaId, rangeLabel);
 
   if (points.length === 0) {
     if (state.chart) {
