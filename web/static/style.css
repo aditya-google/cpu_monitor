@@ -197,20 +197,32 @@ h1 { font-size: 1.45rem; margin: 0; }
   align-items: stretch;
 }
 
-/* Center the summary percentage values horizontally and vertically. */
+/* Center summary percentage values relative to the whole card: row 1 and
+   row 3 flex equally around the auto-height value row 2. */
 #view-monitor .grid .card {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+}
+
+#view-monitor .grid .card h2 {
+  grid-row: 1;
+  align-self: start;
+  justify-self: start;
 }
 
 #view-monitor .grid .card .value {
-  flex: 1;
+  grid-row: 2;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   padding-bottom: 0;
   text-align: center;
+}
+
+#view-monitor .grid .card .card-footer {
+  grid-row: 3;
+  align-self: end;
 }
 
 .card {
