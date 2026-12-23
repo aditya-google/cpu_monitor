@@ -136,11 +136,6 @@ function parseUtc(text) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function fmtDateTime(text) {
-  const date = parseUtc(text);
-  return date ? date.toLocaleString() : "—";
-}
-
 function pad2(value) {
   return String(value).padStart(2, "0");
 }
@@ -323,11 +318,9 @@ function renderLatest(latest) {
 function renderHost(host) {
   if (!host) {
     setText("uptime-value", "—");
-    setText("uptime-detail", "—");
     return;
   }
   setText("uptime-value", fmtUptime(host.uptime_seconds));
-  setText("uptime-detail", `Booted ${fmtDateTime(host.booted_utc)}`);
 }
 
 // -- Logs ------------------------------------------------------------------
