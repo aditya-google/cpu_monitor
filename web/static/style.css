@@ -13,7 +13,7 @@
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 }
 
-html { font-size: 18px; }
+html { font-size: 23.4px; }
 
 * { box-sizing: border-box; }
 
@@ -714,6 +714,10 @@ h1 { font-size: 1.45rem; margin: 0; }
 .cpu-tooltip-detail { color: var(--muted); }
 
 /* -- Small screens -------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .grid { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 720px) {
   .layout { flex-direction: column; }
