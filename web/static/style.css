@@ -49,7 +49,7 @@ body {
 
 .brand {
   font-weight: 700;
-  font-size: 1.05rem;
+  font-size: 1.365rem;
   letter-spacing: 0.02em;
   padding: 0 8px;
 }
@@ -67,7 +67,7 @@ body {
   color: var(--sidebar-text);
   text-align: left;
   font: inherit;
-  font-size: 0.95rem;
+  font-size: 1.235rem;
   padding: 10px 12px;
   border-radius: 8px;
   cursor: pointer;
