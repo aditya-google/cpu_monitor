@@ -1,6 +1,7 @@
 "use strict";
 
 const POLL_MS = 5000;
+const CHART_HEIGHT = 320;
 
 const TABS = {
   monitor: { title: "monitor-test" },
@@ -623,7 +624,7 @@ function createHistoryChart(config, container, data) {
 
   const options = {
     width: Math.max(320, container.clientWidth || 320),
-    height: 280,
+    height: CHART_HEIGHT,
     legend: { show: false },
     cursor: { show: true },
     scales: {
@@ -813,7 +814,7 @@ function initHistoryChartControls() {
       const state = config.state;
       if (!state.chart) continue;
       const width = $(config.chartId).clientWidth;
-      if (width > 0) state.chart.setSize({ width, height: 280 });
+      if (width > 0) state.chart.setSize({ width, height: CHART_HEIGHT });
     }
   });
 }
