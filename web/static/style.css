@@ -103,7 +103,7 @@ body {
   grid-template-rows: auto auto;
   align-items: center;
   gap: 14px;
-  max-width: 1100px;
+  max-width: none;
   margin: 0 auto 18px;
 }
 
@@ -179,7 +179,7 @@ h1 { font-size: 1.45rem; margin: 0; }
 .muted { color: var(--muted); }
 
 .message {
-  max-width: 1100px;
+  max-width: none;
   margin: 0 auto 14px;
   padding: 10px 14px;
   border-radius: 8px;
@@ -193,7 +193,7 @@ h1 { font-size: 1.45rem; margin: 0; }
 .view.hidden { display: none; }
 
 .grid {
-  max-width: 1100px;
+  max-width: none;
   margin: 0 auto;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -414,7 +414,7 @@ h1 { font-size: 1.45rem; margin: 0; }
 }
 
 .footer {
-  max-width: 1100px;
+  max-width: none;
   margin: 18px auto 0;
   font-size: 0.8rem;
   text-align: center;
@@ -423,7 +423,7 @@ h1 { font-size: 1.45rem; margin: 0; }
 /* -- Logs ----------------------------------------------------------------- */
 
 .logs-stack {
-  max-width: 1100px;
+  max-width: none;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -689,7 +689,7 @@ h1 { font-size: 1.45rem; margin: 0; }
 
 .cpu-chart-card,
 .memory-chart-card {
-  max-width: 1100px;
+  max-width: none;
   margin: 14px auto 0;
 }
 
