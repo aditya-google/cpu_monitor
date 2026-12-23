@@ -131,6 +131,10 @@ body {
   font-size: 0.9rem;
 }
 
+.uptime-top:hover {
+  background: #b2bbc5;
+}
+
 .uptime-label {
   color: var(--muted);
   font-weight: 600;
