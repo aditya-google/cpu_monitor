@@ -38,7 +38,7 @@ body {
   flex-shrink: 0;
   background: var(--sidebar-bg);
   color: #fff;
-  padding: 40px 36px;
+  padding: 40px 24px;
   display: flex;
   flex-direction: column;
   gap: 52px;
