@@ -38,7 +38,7 @@ body {
   flex-shrink: 0;
   background: var(--sidebar-bg);
   color: #fff;
-  padding: 22px 24px;
+  padding: 40px 36px;
   display: flex;
   flex-direction: column;
   gap: 28px;
@@ -57,7 +57,7 @@ body {
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 18px;
 }
 
 .nav-item {
@@ -796,7 +796,10 @@ h1 { font-size: 1.45rem; margin: 0; }
     padding: 10px 14px;
   }
 
-  .nav { flex-direction: row; }
+  .nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
 
   .content { padding: 18px 38px; }
 
