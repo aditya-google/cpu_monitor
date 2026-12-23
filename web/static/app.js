@@ -240,11 +240,8 @@ function renderSettings(health) {
 function renderLatest(latest) {
   if (!latest) {
     setText("cpu-value", "—");
-    setText("cpu-detail", "—");
     setText("mem-value", "—");
-    setText("mem-detail", "—");
     setText("swap-value", "—");
-    setText("swap-detail", "—");
     setText("disk-value", "—");
     setText("disk-worst", "");
     setText("disk-detail", "—");
@@ -253,39 +250,13 @@ function renderLatest(latest) {
   }
 
   const cpu = latest.cpu;
-  if (cpu) {
-    setText("cpu-value", fmtPercent(cpu.cpu_usage));
-    setText(
-      "cpu-detail",
-      // Load averages commented out pending a decision on whether to keep them:
-      // `Load ${fmtNumber(cpu.load_1m)} / ${fmtNumber(cpu.load_5m)} / ${fmtNumber(cpu.load_15m)} · ${cpu.cpu_count ?? "—"} CPUs`
-      `${cpu.cpu_count ?? "—"} CPUs`
-    );
-  } else {
-    setText("cpu-value", "—");
-    setText("cpu-detail", "no CPU data");
-  }
+  setText("cpu-value", cpu ? fmtPercent(cpu.cpu_usage) : "—");
 
   const memory = latest.memory;
-  if (memory) {
-    setText("mem-value", fmtPercent(memory.percent));
-    setText(
-      "mem-detail",
-      `Used ${fmtBytes(memory.used_bytes)} of ${fmtBytes(memory.total_bytes)} · ${fmtBytes(memory.available_bytes)} available`
-    );
-  } else {
-    setText("mem-value", "—");
-    setText("mem-detail", "no memory data");
-  }
+  setText("mem-value", memory ? fmtPercent(memory.percent) : "—");
 
   const swap = latest.swap;
-  if (swap) {
-    setText("swap-value", fmtPercent(swap.percent));
-    setText("swap-detail", `Used ${fmtBytes(swap.used_bytes)} of ${fmtBytes(swap.total_bytes)}`);
-  } else {
-    setText("swap-value", "—");
-    setText("swap-detail", "no swap data");
-  }
+  setText("swap-value", swap ? fmtPercent(swap.percent) : "—");
 
   const disk = latest.disk;
   const tbody = $("disk-mounts").querySelector("tbody");
