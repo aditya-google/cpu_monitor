@@ -225,6 +225,37 @@ h1 { font-size: 1.45rem; margin: 0; }
   align-self: end;
 }
 
+/* Reduce the summary section cards to 80% of their previous size (20% smaller):
+   scale typography, margins and padding by 0.8. */
+#view-monitor .grid .card {
+  padding: 12.8px 14.4px;
+}
+
+#view-monitor .grid .card h2 {
+  margin-bottom: 4.8px;
+  padding-bottom: 1.6px;
+  font-size: 0.656rem;
+}
+
+#view-monitor .grid .card .value { font-size: 1.52rem; }
+
+#view-monitor .grid .card .mount-tag { font-size: 0.76rem; }
+
+#view-monitor .grid .card .detail {
+  margin-top: 4.8px;
+  font-size: 0.68rem;
+}
+
+#view-monitor .grid .card .mount-details { margin-top: 8px; }
+
+#view-monitor .grid .card .mount-details summary { font-size: 0.68rem; }
+
+#view-monitor .grid .card .mount-details summary::before { margin-right: 4.8px; }
+
+#view-monitor .grid .card .mounts-panel { padding: 12.8px; }
+
+#view-monitor .grid .card .mounts { font-size: 0.64rem; }
+
 .card {
   background: var(--card);
   border: 1px solid var(--border);
