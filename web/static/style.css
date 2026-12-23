@@ -96,18 +96,47 @@ body {
 }
 
 .topbar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
   max-width: 1100px;
   margin: 0 auto 16px;
 }
 
+.topbar-title { justify-self: start; }
+
+.uptime-top {
+  justify-self: center;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+.uptime-label {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.uptime-value-inline {
+  font-weight: 650;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.uptime-detail-inline { font-size: 0.8rem; }
+
 h1 { font-size: 1.45rem; margin: 0; }
 
 .status-box {
+  justify-self: end;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -690,4 +719,17 @@ h1 { font-size: 1.45rem; margin: 0; }
   .content { padding: 16px; }
 
   .filter-actions { margin-left: 0; }
+
+  .topbar {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .topbar-title { justify-self: center; }
+
+  .status-box {
+    align-items: center;
+    justify-self: center;
+  }
 }
