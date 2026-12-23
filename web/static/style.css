@@ -94,7 +94,7 @@ body {
 .content {
   flex: 1;
   min-width: 0;
-  padding: 28px 30px;
+  padding: 28px 50px;
 }
 
 .topbar {
@@ -798,7 +798,7 @@ h1 { font-size: 1.45rem; margin: 0; }
 
   .nav { flex-direction: row; }
 
-  .content { padding: 18px; }
+  .content { padding: 18px 38px; }
 
   .filter-actions { margin-left: 0; }
 
