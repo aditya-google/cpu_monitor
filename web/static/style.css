@@ -197,6 +197,22 @@ h1 { font-size: 1.45rem; margin: 0; }
   align-items: stretch;
 }
 
+/* Center the summary percentage values horizontally and vertically. */
+#view-monitor .grid .card {
+  display: flex;
+  flex-direction: column;
+}
+
+#view-monitor .grid .card .value {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-bottom: 0;
+  text-align: center;
+}
+
 .card {
   background: var(--card);
   border: 1px solid var(--border);
