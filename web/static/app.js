@@ -4,7 +4,7 @@ const POLL_MS = 5000;
 const CHART_HEIGHT = 320;
 
 const TABS = {
-  monitor: { title: "monitor-test" },
+  monitor: { title: "monitor-prod" },
   logs: { title: "Logs" },
   settings: { title: "Settings" },
 };
