@@ -34,7 +34,7 @@ body {
 /* -- Sidebar -------------------------------------------------------------- */
 
 .sidebar {
-  width: 224px;
+  width: 313.6px;
   flex-shrink: 0;
   background: var(--sidebar-bg);
   color: #fff;
